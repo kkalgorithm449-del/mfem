@@ -723,6 +723,23 @@ func TestOrder3TriangleDiffusion(t *testing.T) {
 	}
 }
 
+func TestOrder3TriangleDomainLoad(t *testing.T) {
+	s, err := NewH1Space(refTri(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf := NewLinearForm(s)
+	lf.AddDomainIntegrator(NewDomainLFIntegrator(ConstantCoefficient{Value: 1}))
+	if err := lf.Assemble(); err != nil {
+		t.Fatal(err)
+	}
+	sum := 0.0
+	for i := 0; i < s.TrueVSize(); i++ {
+		sum += lf.Vector().At(i)
+	}
+	near(t, sum, 0.5, 1e-12, "reference area")
+}
+
 func TestOrder2SegmentMass(t *testing.T) {
 	s, err := NewH1Space(refSeg(), 2)
 	if err != nil {

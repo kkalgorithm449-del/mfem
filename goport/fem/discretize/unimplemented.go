@@ -37,7 +37,7 @@ const (
 	UnimplementedBoundaryBilinear       = "boundary bilinear integrators"
 	UnimplementedVectorCoefficients     = "vector and matrix coefficients"
 	UnimplementedTimeCoefficients       = "time-dependent coefficients"
-	UnimplementedTriangleOrderAbove4    = "triangle quadrature above order 4"
+	UnimplementedTriangleOrderAbove6    = "triangle quadrature above order 6"
 	UnimplementedTetQuadratureAbove2    = "tetrahedron quadrature above order 2"
 	UnimplementedGaussLegendreAbove4    = "Gauss-Legendre rules with more than 4 points"
 )
