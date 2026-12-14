@@ -14,6 +14,7 @@ package mesh_test
 import (
 	"bytes"
 	"math"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -487,13 +488,12 @@ func TestReadRejects(t *testing.T) {
 		path string
 		want string
 	}{
-		{name: "nurbs file", path: "../../data/square-nurbs.mesh", want: "NURBS"},
 		{name: "nodes file", path: "../../data/square-disc-p2.mesh", want: "nodes"},
 		{name: "v1.3", path: "../../data/compass.mesh", want: "v1.3"},
 		{name: "v1.1", src: "MFEM mesh v1.1\ndimension\n2\n", want: "v1.1"},
 		{name: "nc", src: "MFEM NC mesh v1.0\n", want: "header"},
 		{name: "inline", src: "MFEM INLINE mesh v1.0\n", want: "type"},
-		{name: "nurbs header", src: "MFEM NURBS mesh v1.0\n", want: "NURBS"},
+		{name: "nurbs header", src: "MFEM NURBS mesh v1.0\n", want: "dimension"},
 		{name: "nurbs section", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 2 0 1 2\nvertices\n3\n2\n0 0\n1 0\n0 1\nnurbs\n1\n", want: "NURBS"},
 		{name: "nodes keyword", src: "MFEM mesh v1.0\ndimension\n2\nelements\n0\nvertices\n1\nnodes\n", want: "nodes"},
 		{name: "bad geom", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 8 0 1 2 3 4 5\nvertices\n6\n2\n0 0\n1 0\n0 1\n1 1\n2 0\n2 1\n", want: "geometry"},
@@ -575,5 +575,213 @@ func TestMarkerLength(t *testing.T) {
 	}()
 	if !panicked {
 		t.Fatal("expected a panic when marker length differs from MaxBdrAttribute")
+	}
+}
+
+func TestNURBSSquareAndSegment(t *testing.T) {
+	square := readFile(t, "../../data/square-nurbs.mesh")
+	if square.Dimension() != 2 || square.PatchCount() != 1 || square.ControlPointCount() != 4 {
+		t.Fatalf("square dim=%d patches=%d cps=%d", square.Dimension(), square.PatchCount(), square.ControlPointCount())
+	}
+	if square.NE() == 0 || square.ControlPointCount() == 0 || square.NV() != 4 || square.NBE() != 4 {
+		t.Fatalf("square NE=%d cps=%d NV=%d NBE=%d", square.NE(), square.ControlPointCount(), square.NV(), square.NBE())
+	}
+	if square.ElemGeom[0] != mesh.Square || !reflect.DeepEqual(square.ElemVerts[0], []int{0, 1, 2, 3}) {
+		t.Fatalf("square patch %s %v", square.ElemGeom[0], square.ElemVerts[0])
+	}
+	wantPt := [][3]float64{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}
+	for i, want := range wantPt {
+		if !near(square.ControlPoint(i), want[0], want[1], want[2]) || !near(square.Vertices[i], want[0], want[1], want[2]) {
+			t.Fatalf("square point %d control %v vertex %v", i, square.ControlPoint(i), square.Vertices[i])
+		}
+	}
+	if err := square.UniformRefinement(); err == nil || !strings.Contains(err.Error(), "NURBS") {
+		t.Fatalf("refinement err %v", err)
+	}
+	if square.NE() != 1 {
+		t.Fatalf("refinement changed the patch count to %d", square.NE())
+	}
+	if err := square.Write(&bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "NURBS") {
+		t.Fatalf("write err %v", err)
+	}
+
+	raw, err := os.ReadFile("../../data/square-nurbs.mesh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaRead, err := mesh.ReadNURBS(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viaRead.Dimension() != 2 || viaRead.PatchCount() != 1 || viaRead.ControlPointCount() != 4 {
+		t.Fatalf("ReadNURBS dim=%d patches=%d cps=%d", viaRead.Dimension(), viaRead.PatchCount(), viaRead.ControlPointCount())
+	}
+
+	seg := readFile(t, "../../data/segment-nurbs.mesh")
+	if seg.Dimension() != 1 || seg.PatchCount() != 1 || seg.ControlPointCount() != 2 || seg.NE() == 0 {
+		t.Fatalf("segment dim=%d patches=%d cps=%d NE=%d", seg.Dimension(), seg.PatchCount(), seg.ControlPointCount(), seg.NE())
+	}
+	if seg.ElemGeom[0] != mesh.Segment || seg.NV() != 2 || seg.NBE() != 2 {
+		t.Fatalf("segment geom %s NV=%d NBE=%d", seg.ElemGeom[0], seg.NV(), seg.NBE())
+	}
+	if !near(seg.ControlPoint(0), 0, 0, 0) || !near(seg.ControlPoint(1), 1, 0, 0) {
+		t.Fatalf("segment controls %v %v", seg.ControlPoint(0), seg.ControlPoint(1))
+	}
+
+	star := readFile(t, starMesh)
+	center := readFile(t, centerQuadMesh)
+	if star.PatchCount() != 0 || star.ControlPointCount() != 0 || star.Dimension() != 2 {
+		t.Fatalf("star dim=%d patches=%d cps=%d", star.Dimension(), star.PatchCount(), star.ControlPointCount())
+	}
+	if center.Dimension() != 2 || center.NE() != 4 || center.NV() != 5 || center.PatchCount() != 0 || center.ControlPointCount() != 0 {
+		t.Fatalf("center-quad dim=%d NE=%d NV=%d patches=%d cps=%d", center.Dimension(), center.NE(), center.NV(), center.PatchCount(), center.ControlPointCount())
+	}
+}
+
+func TestNURBSCounts(t *testing.T) {
+	cases := []struct {
+		path             string
+		dim, patches, cp int
+		nv               int
+	}{
+		{"../../data/cube-nurbs.mesh", 3, 1, 8, 8},
+		{"../../data/beam-quad-nurbs.mesh", 2, 2, 18, 6},
+		{"../../data/square-disc-nurbs.mesh", 2, 4, 24, 8},
+		{"../../data/nurbs-segments2d.mesh", 1, 3, 9, 6},
+		{"../../data/nurbs-segments3d.mesh", 1, 3, 9, 6},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			m := readFile(t, tc.path)
+			if m.Dimension() != tc.dim || m.PatchCount() != tc.patches || m.ControlPointCount() != tc.cp || m.NV() != tc.nv || m.NE() == 0 {
+				t.Fatalf("dim=%d patches=%d cps=%d nv=%d NE=%d", m.Dimension(), m.PatchCount(), m.ControlPointCount(), m.NV(), m.NE())
+			}
+		})
+	}
+	curved := readFile(t, "../../data/nurbs-segments3d.mesh")
+	if !near(curved.ControlPoint(0), 0, 0, 0.01) || !near(curved.Vertices[1], 1, 1, 1.01) {
+		t.Fatalf("controls %v vertex %v", curved.ControlPoint(0), curved.Vertices[1])
+	}
+	if curved.ControlPointCount() <= curved.NV() {
+		t.Fatal("expected interior control points")
+	}
+
+	for _, path := range []string{
+		"../../data/disc-nurbs.mesh",
+		"../../data/pipe-nurbs.mesh",
+		"../../data/pipe-nurbs-2d.mesh",
+		"../../data/ball-nurbs.mesh",
+		"../../data/beam-hex-nurbs.mesh",
+	} {
+		t.Run(path, func(t *testing.T) {
+			m := readFile(t, path)
+			if m.Dimension() < 1 || m.PatchCount() == 0 || m.ControlPointCount() == 0 || m.NE() == 0 || m.ControlPointCount() < m.NV() {
+				t.Fatalf("dim=%d patches=%d cps=%d nv=%d NE=%d", m.Dimension(), m.PatchCount(), m.ControlPointCount(), m.NV(), m.NE())
+			}
+		})
+	}
+}
+
+func TestNURBSIrregular(t *testing.T) {
+	files := []struct {
+		path, want string
+	}{
+		{"../../data/square-nurbs-pw.mesh", "v1.1"},
+		{"../../data/beam-quad-nurbs-sf.mesh", "v1.1"},
+		{"../../data/pipe-nurbs-log.mesh", "v1.1"},
+		{"../../data/nc3-nurbs.mesh", "NC-patch"},
+		{"../../data/nc-nurbs3d.mesh", "NC-patch"},
+		{"../../data/square-disc-nurbs-patch.mesh", "patches"},
+		{"../../data/nurbs-segments2d-patches.mesh", "patches"},
+	}
+	for _, tc := range files {
+		t.Run(tc.path, func(t *testing.T) {
+			_, err := mesh.ReadMeshFile(tc.path)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+
+	src := `
+MFEM NURBS mesh v1.0
+dimension
+2
+elements
+1
+1 3 0 1 2 3
+boundary
+4
+1 1 0 1
+1 1 2 3
+1 1 3 0
+1 1 1 2
+edges
+4
+0 0 1
+0 3 2
+1 0 3
+1 1 2
+vertices
+4
+knotvectors
+2
+1 2 0 1 0 1
+1 2 0 0 1 1
+weights
+1
+1
+1
+1
+FiniteElementSpace
+FiniteElementCollection: NURBS1
+VDim: 2
+Ordering: 1
+0 0
+1 0
+1 1
+0 1
+`
+	if _, err := mesh.ReadMesh(strings.NewReader(src)); err == nil || !strings.Contains(err.Error(), "nondecreasing") {
+		t.Fatalf("decreasing knots: %v", err)
+	}
+
+	short := strings.Replace(src, "1 2 0 1 0 1", "1 2 0 0 1 1", 1)
+	short = strings.Replace(short, "weights\n1\n1\n1\n1\n", "weights\n1\n1\n", 1)
+	if _, err := mesh.ReadMesh(strings.NewReader(short)); err == nil || !strings.Contains(err.Error(), "weight") {
+		t.Fatalf("short weights: %v", err)
+	}
+
+	mismatch := strings.Replace(short, "weights\n1\n1\n", "weights\n1\n1\n1\n1\n", 1)
+	mismatch = strings.Replace(mismatch, "0 3 2", "1 3 2", 1)
+	if _, err := mesh.ReadMesh(strings.NewReader(mismatch)); err == nil || !strings.Contains(strings.ToLower(err.Error()), "knotvector") {
+		t.Fatalf("inconsistent edges: %v", err)
+	}
+
+	byNodes := strings.Replace(mismatch, "1 3 2", "0 3 2", 1)
+	byNodes = strings.Replace(byNodes, "Ordering: 1\n0 0\n1 0\n1 1\n0 1\n", "Ordering: 0\n0 1 1 0\n0 0 1 1\n", 1)
+	m, err := mesh.ReadNURBS(strings.NewReader(byNodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Dimension() != 2 || m.ControlPointCount() != 4 || !near(m.ControlPoint(2), 1, 1, 0) {
+		t.Fatalf("byNODES dim=%d cps=%d p2=%v", m.Dimension(), m.ControlPointCount(), m.ControlPoint(2))
+	}
+
+	unit := strings.Replace(byNodes, "Ordering: 0\n0 1 1 0\n0 0 1 1\n", "Ordering: 1\n0 0\n1 0\n1 1\n0 1\n", 1)
+	unit = strings.Replace(unit, "weights\n1\n1\n1\n1\n", "unitweights\n", 1)
+	m, err = mesh.ReadMesh(strings.NewReader(unit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.PatchCount() != 1 || m.ControlPointCount() != 4 || !near(m.ControlPoint(3), 0, 1, 0) {
+		t.Fatalf("unitweights patches=%d cps=%d p3=%v", m.PatchCount(), m.ControlPointCount(), m.ControlPoint(3))
+	}
+
+	if _, err := mesh.ReadNURBS(nil); err == nil {
+		t.Fatal("nil reader")
+	}
+	if _, err := mesh.ReadNURBS(strings.NewReader("MFEM mesh v1.0\n")); err == nil {
+		t.Fatal("linear mesh")
 	}
 }

@@ -76,6 +76,9 @@ func (m *Mesh) Write(w io.Writer) error {
 	if m == nil {
 		return errors.New("mesh: nil mesh")
 	}
+	if m.nurbs {
+		return errors.New("mesh: writing NURBS meshes is not supported")
+	}
 	if w == nil {
 		return errors.New("mesh: nil writer")
 	}

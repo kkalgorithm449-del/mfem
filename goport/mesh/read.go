@@ -292,6 +292,7 @@ func (p *parser) finish(m *Mesh) (*Mesh, error) {
 }
 
 // ReadMesh reads an MFEM mesh v1.0 (or v1.2 with the same sections) from r.
+// A header that contains NURBS is read as an MFEM NURBS mesh v1.0.
 func ReadMesh(r io.Reader) (*Mesh, error) {
 	if r == nil {
 		return nil, errors.New("mesh: nil reader")
@@ -308,6 +309,9 @@ func ReadMesh(r io.Reader) (*Mesh, error) {
 		return readInline(text)
 	case formatXMLVTK:
 		return nil, errors.New("mesh: XML VTK is not supported")
+	}
+	if headerHasNURBS(text) {
+		return readNURBS(text)
 	}
 	p := newParser(data)
 	header, err := p.must("header")

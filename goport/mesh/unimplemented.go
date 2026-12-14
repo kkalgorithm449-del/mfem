@@ -12,10 +12,12 @@
 package mesh
 
 // C++ sources that this package does not implement. They are not stubbed
-// as successful no-ops.
+// as successful no-ops. UnimplementedNURBS is the remainder of nurbs.cpp
+// after MFEM NURBS mesh v1.0 reading: knot insertion, refinement, and
+// NURBS finite-element spaces.
 const (
 	UnimplementedNCMesh = "ncmesh.cpp"
-	UnimplementedNURBS  = "nurbs.cpp"
+	UnimplementedNURBS  = "nurbs refinement"
 	UnimplementedPMesh  = "pmesh.cpp"
 	UnimplementedPUMI   = "pumi.cpp"
 )

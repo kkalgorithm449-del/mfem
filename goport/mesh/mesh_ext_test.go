@@ -43,7 +43,7 @@ func TestUnimplementedSources(t *testing.T) {
 		mesh.UnimplementedPMesh,
 		mesh.UnimplementedPUMI,
 	}
-	want := []string{"ncmesh.cpp", "nurbs.cpp", "pmesh.cpp", "pumi.cpp"}
+	want := []string{"ncmesh.cpp", "nurbs refinement", "pmesh.cpp", "pumi.cpp"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("unimplemented %v", got)
 	}
