@@ -219,7 +219,7 @@ func addTriPoints3(pts []IntegrationPoint, off int, a, weight float64) {
 	pts[off+2] = IntegrationPoint{X: b, Y: a, Weight: weight}
 }
 
-// tetrahedronRule follows IntegrationRules::TetrahedronIntegrationRule for orders <= 2.
+// tetrahedronRule follows IntegrationRules::TetrahedronIntegrationRule for orders <= 4.
 func tetrahedronRule(order int) (IntegrationRule, error) {
 	switch {
 	case order <= 1:
@@ -231,23 +231,41 @@ func tetrahedronRule(order int) (IntegrationRule, error) {
 			}},
 		}, nil
 	case order == 2:
-		// AddTetPoints4(0, a, 1/24).
-		const a = 1.38196601125010531952e-01
-		b := 1 - 3*a
-		w := 1.0 / 24.0
-		return IntegrationRule{
-			Geom:  mesh.Tetrahedron,
-			Order: 2,
-			Points: []IntegrationPoint{
-				{X: a, Y: a, Z: a, Weight: w},
-				{X: a, Y: a, Z: b, Weight: w},
-				{X: a, Y: b, Z: a, Weight: w},
-				{X: b, Y: a, Z: a, Weight: w},
-			},
-		}, nil
+		pts := make([]IntegrationPoint, 4)
+		addTetPoints4(pts, 0, 1.38196601125010531952e-01, 1.0/24.0)
+		return IntegrationRule{Geom: mesh.Tetrahedron, Order: 2, Points: pts}, nil
+	case order == 3:
+		pts := make([]IntegrationPoint, 8)
+		addTetPoints4(pts, 0, 3.28163302516381705232e-01, 2.27029737561812265667e-02)
+		addTetPoints4(pts, 4, 1.08047249898428621151e-01, 1.89636929104854412564e-02)
+		return IntegrationRule{Geom: mesh.Tetrahedron, Order: 3, Points: pts}, nil
+	case order == 4, order == 5:
+		pts := make([]IntegrationPoint, 14)
+		addTetPoints4(pts, 0, 3.10885919263300669613e-01, 1.87813209530026427319e-02)
+		addTetPoints4(pts, 4, 9.27352503108912484819e-02, 1.22488405193936587129e-02)
+		addTetPoints6(pts, 8, 4.54496295874350364485e-01, 7.09100346284691120807e-03)
+		return IntegrationRule{Geom: mesh.Tetrahedron, Order: 5, Points: pts}, nil
 	default:
 		return IntegrationRule{}, fmt.Errorf("discretize: tetrahedron quadrature of order %d is not supported", order)
 	}
+}
+
+func addTetPoints3(pts []IntegrationPoint, off int, a, b, weight float64) {
+	pts[off+0] = IntegrationPoint{X: a, Y: a, Z: b, Weight: weight}
+	pts[off+1] = IntegrationPoint{X: a, Y: b, Z: a, Weight: weight}
+	pts[off+2] = IntegrationPoint{X: b, Y: a, Z: a, Weight: weight}
+}
+
+func addTetPoints4(pts []IntegrationPoint, off int, a, weight float64) {
+	b := 1 - 3*a
+	pts[off] = IntegrationPoint{X: a, Y: a, Z: a, Weight: weight}
+	addTetPoints3(pts, off+1, a, b, weight)
+}
+
+func addTetPoints6(pts []IntegrationPoint, off int, a, weight float64) {
+	b := 0.5 - a
+	addTetPoints3(pts, off, a, b, weight)
+	addTetPoints3(pts, off+3, b, a, weight)
 }
 
 func geomDim(g mesh.Geom) int {

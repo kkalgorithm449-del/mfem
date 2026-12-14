@@ -227,8 +227,11 @@ func TestNewH1SpaceErrors(t *testing.T) {
 	if _, err := NewH1Space(refTri(), 3); err == nil {
 		t.Fatal("order 3")
 	}
-	if _, err := NewH1Space(refTet(), 2); err == nil {
-		t.Fatal("tet order 2")
+	if _, err := NewH1Space(refTet(), 2); err != nil {
+		t.Fatal("tet order 2", err)
+	}
+	if _, err := NewH1Space(refCube(), 2); err != nil {
+		t.Fatal("cube order 2", err)
 	}
 	bad := refTri()
 	bad.ElemVerts[0] = []int{0, 1, 9}
@@ -317,7 +320,9 @@ func TestMassVolumes(t *testing.T) {
 		{"square", refSquare(), 1, 1},
 		{"square2", refSquare(), 2, 1},
 		{"tet", refTet(), 1, 1.0 / 6.0},
+		{"tet2", refTet(), 2, 1.0 / 6.0},
 		{"cube", refCube(), 1, 1},
+		{"cube2", refCube(), 2, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -391,7 +396,9 @@ func TestDiffusionKernel(t *testing.T) {
 		{"quad1", refSquare(), 1},
 		{"quad2", refSquare(), 2},
 		{"tet", refTet(), 1},
+		{"tet2", refTet(), 2},
 		{"cube", refCube(), 1},
+		{"cube2", refCube(), 2},
 		{"segment", refSeg(), 1},
 	}
 	for _, tc := range cases {
@@ -406,8 +413,12 @@ func TestDiffusionKernel(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, rows := matrixSum(bf.Matrix())
+			tol := 1e-9
+			if (tc.name == "tet" || tc.name == "cube") && tc.order == 1 {
+				tol = 1e-10
+			}
 			for _, r := range rows {
-				near(t, r, 0, 1e-9, tc.name)
+				near(t, r, 0, tol, tc.name)
 			}
 		})
 	}

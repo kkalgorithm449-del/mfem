@@ -230,7 +230,15 @@ func TestTetrahedronRules(t *testing.T) {
 	// ∫ x^2 = 2! / 5! = 1/60.
 	near(t, ir.Integrate(func(x, y, z float64) float64 { return x * x }), 1.0/60.0, 1e-12, "x^2")
 	near(t, ir.Integrate(func(x, y, z float64) float64 { return x * y }), 1.0/120.0, 1e-12, "xy")
-	if _, err := IntegrationRuleFor(mesh.Tetrahedron, 3); err == nil {
-		t.Fatal("order 3 accepted")
+	ir, err = IntegrationRuleFor(mesh.Tetrahedron, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ir.Points) != 8 {
+		t.Fatalf("order 3 points %d", len(ir.Points))
+	}
+	near(t, ir.Integrate(func(x, y, z float64) float64 { return x * x * x }), 1.0/120.0, 1e-12, "x^3")
+	if _, err := IntegrationRuleFor(mesh.Tetrahedron, 6); err == nil {
+		t.Fatal("order 6 accepted")
 	}
 }

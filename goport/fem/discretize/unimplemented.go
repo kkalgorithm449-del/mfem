@@ -30,8 +30,6 @@ const (
 	UnimplementedPoint               = "point elements"
 	UnimplementedH1OrderAbove2       = "H1 orders above 2"
 	UnimplementedSegmentOrder2       = "order-2 segments"
-	UnimplementedTetOrder2           = "order-2 tetrahedra"
-	UnimplementedCubeOrder2          = "order-2 cubes"
 	UnimplementedHighOrderGeometry   = "curved mesh nodes of order greater than 1"
 	UnimplementedBoundaryIntegrators = "boundary linear and bilinear integrators"
 	UnimplementedVectorCoefficients  = "vector and matrix coefficients"

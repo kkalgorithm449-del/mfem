@@ -13,6 +13,7 @@ package discretize
 
 import (
 	"fmt"
+	"sort"
 
 	"mfem.org/goport/general"
 	"mfem.org/goport/mesh"
@@ -20,7 +21,8 @@ import (
 
 // FiniteElementSpace is a scalar continuous H1 space on a conforming mesh.
 // Order 1 dofs are vertices. Order 2 dofs are vertices, then one midpoint dof
-// per unordered edge, then one interior dof per square. TrueVSize is that count.
+// per unordered edge, face midpoints on cubes, then one volume dof per square
+// or cube. TrueVSize is that count.
 type FiniteElementSpace struct {
 	mesh     *mesh.Mesh
 	order    int
@@ -31,8 +33,8 @@ type FiniteElementSpace struct {
 }
 
 // NewH1Space builds an H1 space. Order 1 accepts segments, triangles, squares,
-// tetrahedra, and cubes. Order 2 accepts triangles and squares. Every element
-// geometry's dimension must equal the mesh dimension.
+// tetrahedra, and cubes. Order 2 accepts triangles, squares, tetrahedra, and
+// cubes. Every element geometry's dimension must equal the mesh dimension.
 func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 	if m == nil {
 		return nil, fmt.Errorf("discretize: mesh is nil")
@@ -69,11 +71,11 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 	}
 
 	nv := m.NV()
-	edgeDofs := 0
+	edgeMult := 0
 	var edges [][2]int
 	var edgeOf *general.PairHash
 	if order >= 2 {
-		edgeDofs = 1
+		edgeMult = 1
 		edgeOf = general.NewPairHash(m.NE() * 4)
 		for e, verts := range m.ElemVerts {
 			for _, loc := range localEdges(m.ElemGeom[e]) {
@@ -90,34 +92,53 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 		}
 	}
 
-	bubbleAt := make([]int, m.NE())
-	for i := range bubbleAt {
-		bubbleAt[i] = -1
-	}
-	nbub := 0
-	for e, g := range m.ElemGeom {
-		nedge := 0
-		if edgeDofs > 0 {
-			nedge = len(localEdges(g))
+	faceMult := 0
+	faceOf := make(map[int64]int)
+	if order >= 2 {
+		for e, verts := range m.ElemVerts {
+			g := m.ElemGeom[e]
+			for _, loc := range localFaces(g) {
+				fv := [4]int{verts[loc[0]], verts[loc[1]], verts[loc[2]], verts[loc[3]]}
+				key := faceKey(fv)
+				if _, ok := faceOf[key]; ok {
+					continue
+				}
+				faceOf[key] = len(faceOf)
+			}
 		}
-		interior := trial[g].ndof - numVerts(g) - nedge*edgeDofs
-		if interior < 0 || interior > 1 {
-			return nil, fmt.Errorf("discretize: element %d has %d interior dofs", e, interior)
-		}
-		if interior == 1 {
-			bubbleAt[e] = nbub
-			nbub++
+		faceMult = len(faceOf)
+		if faceMult > 0 {
+			faceMult = 1
 		}
 	}
 
-	ndofs := nv + len(edges) + nbub
+	volAt := make([]int, m.NE())
+	for i := range volAt {
+		volAt[i] = -1
+	}
+	nbVol := 0
+	for e, g := range m.ElemGeom {
+		fe := trial[g]
+		nedge := len(localEdges(g)) * edgeMult
+		nface := len(localFaces(g)) * faceMult
+		nvol := fe.ndof - numVerts(g) - nedge - nface
+		if nvol < 0 || nvol > 1 {
+			return nil, fmt.Errorf("discretize: element %d has %d volume dofs", e, nvol)
+		}
+		if nvol == 1 {
+			volAt[e] = nbVol
+			nbVol++
+		}
+	}
+
+	ndofs := nv + len(edges) + len(faceOf) + nbVol
 	elemDofs := make([][]int, m.NE())
 	for e, verts := range m.ElemVerts {
 		g := m.ElemGeom[e]
 		fe := trial[g]
 		dofs := make([]int, 0, fe.ndof)
 		dofs = append(dofs, verts...)
-		if edgeDofs > 0 {
+		if edgeMult > 0 {
 			for _, loc := range localEdges(g) {
 				id, ok := edgeOf.Get(verts[loc[0]], verts[loc[1]])
 				if !ok {
@@ -126,8 +147,19 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 				dofs = append(dofs, nv+id)
 			}
 		}
-		if bubbleAt[e] >= 0 {
-			dofs = append(dofs, nv+len(edges)+bubbleAt[e])
+		if faceMult > 0 {
+			base := nv + len(edges)
+			for _, loc := range localFaces(g) {
+				fv := [4]int{verts[loc[0]], verts[loc[1]], verts[loc[2]], verts[loc[3]]}
+				id, ok := faceOf[faceKey(fv)]
+				if !ok {
+					return nil, fmt.Errorf("discretize: element %d is missing a face", e)
+				}
+				dofs = append(dofs, base+id)
+			}
+		}
+		if volAt[e] >= 0 {
+			dofs = append(dofs, nv+len(edges)+len(faceOf)+volAt[e])
 		}
 		if len(dofs) != fe.ndof {
 			return nil, fmt.Errorf("discretize: element %d has %d dofs, basis has %d", e, len(dofs), fe.ndof)
@@ -153,7 +185,8 @@ func (s *FiniteElementSpace) Order() int { return s.order }
 func (s *FiniteElementSpace) TrueVSize() int { return s.ndofs }
 
 // ElementDofs returns a copy of the scalar dof indices for element elem, in
-// basis order: vertices, then edges, then the interior node.
+// basis order: vertices, then edges, then face midpoints on cubes, then the
+// volume node.
 func (s *FiniteElementSpace) ElementDofs(elem int) []int {
 	src := s.elemDofs[elem]
 	out := make([]int, len(src))
@@ -194,7 +227,7 @@ func spaceSupports(order int, g mesh.Geom) bool {
 		}
 	case 2:
 		switch g {
-		case mesh.Triangle, mesh.Square:
+		case mesh.Triangle, mesh.Square, mesh.Tetrahedron, mesh.Cube:
 			return true
 		}
 	}
@@ -216,14 +249,38 @@ func numVerts(g mesh.Geom) int {
 	}
 }
 
-// localEdges matches Geometry::Constants<...>::Edges for triangles and squares.
+// localEdges matches Geometry::Constants<...>::Edges.
 func localEdges(g mesh.Geom) [][2]int {
 	switch g {
 	case mesh.Triangle:
 		return [][2]int{{0, 1}, {1, 2}, {2, 0}}
 	case mesh.Square:
 		return [][2]int{{0, 1}, {1, 2}, {2, 3}, {3, 0}}
+	case mesh.Tetrahedron:
+		return [][2]int{{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}}
+	case mesh.Cube:
+		return [][2]int{
+			{0, 1}, {1, 2}, {3, 2}, {0, 3}, {4, 5}, {5, 6},
+			{7, 6}, {4, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7},
+		}
 	default:
 		return nil
 	}
+}
+
+// localFaces matches Geometry::Constants<Geometry::CUBE>::Faces.
+func localFaces(g mesh.Geom) [][4]int {
+	if g != mesh.Cube {
+		return nil
+	}
+	return [][4]int{
+		{3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5},
+		{2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7},
+	}
+}
+
+func faceKey(verts [4]int) int64 {
+	v := []int{verts[0], verts[1], verts[2], verts[3]}
+	sort.Ints(v)
+	return int64(v[0]) | int64(v[1])<<16 | int64(v[2])<<32 | int64(v[3])<<48
 }
