@@ -287,3 +287,159 @@ func (m *SparseMatrix) insertUnitDiags(rows []int) {
 	m.J = J
 	m.Data = data
 }
+
+// Transpose returns a finalized CSR copy of A^T.
+// A must already be finalized. Column indices in each row of the result are
+// sorted, matching Finalize, so At can binary-search them.
+// The counts and scatter follow SparseMatrix::Transpose in sparsemat.cpp.
+func (A *SparseMatrix) Transpose() *SparseMatrix {
+	A.requireFinalized("Transpose")
+	m, n := A.h, A.w
+	nnz := len(A.J)
+	AtI := make([]int, n+1)
+	AtJ := make([]int, nnz)
+	AtData := make([]float64, nnz)
+	for i := 0; i < nnz; i++ {
+		AtI[A.J[i]+1]++
+	}
+	for i := 1; i < n; i++ {
+		AtI[i+1] += AtI[i]
+	}
+	j := 0
+	for i := 0; i < m; i++ {
+		end := A.I[i+1]
+		for ; j < end; j++ {
+			dest := AtI[A.J[j]]
+			AtJ[dest] = i
+			AtData[dest] = A.Data[j]
+			AtI[A.J[j]]++
+		}
+	}
+	for i := n; i > 0; i-- {
+		AtI[i] = AtI[i-1]
+	}
+	AtI[0] = 0
+	return &SparseMatrix{
+		I: AtI, J: AtJ, Data: AtData,
+		h: n, w: m,
+		finalized: true,
+	}
+}
+
+// GetDiag returns the diagonal of a square finalized matrix.
+// A row with no diagonal entry contributes 0.
+func (m *SparseMatrix) GetDiag() *Vector {
+	m.requireFinalized("GetDiag")
+	if m.h != m.w {
+		panic(fmt.Sprintf("linalg: SparseMatrix.GetDiag: matrix must be square, not %d x %d", m.h, m.w))
+	}
+	d := NewVector(m.h)
+	for i := 0; i < m.h; i++ {
+		for p := m.I[i]; p < m.I[i+1]; p++ {
+			if m.J[p] == i {
+				d.Data[i] = m.Data[p]
+				break
+			}
+		}
+	}
+	return d
+}
+
+// Mult returns the finalized product A*B.
+// Both factors must be finalized. The Gustavson row merge matches the free
+// function Mult in sparsemat.cpp. Each result row is then sorted so the CSR
+// invariant used by At stays valid.
+func Mult(A, B *SparseMatrix) *SparseMatrix {
+	A.requireFinalized("Mult")
+	B.requireFinalized("Mult")
+	if A.w != B.h {
+		panic(fmt.Sprintf("linalg: Mult: columns of A (%d) must equal rows of B (%d)", A.w, B.h))
+	}
+	nrows, ncols := A.h, B.w
+	marker := make([]int, ncols)
+	for i := range marker {
+		marker[i] = -1
+	}
+	CI := make([]int, nrows+1)
+	nnz := 0
+	for ic := 0; ic < nrows; ic++ {
+		for ia := A.I[ic]; ia < A.I[ic+1]; ia++ {
+			ja := A.J[ia]
+			for ib := B.I[ja]; ib < B.I[ja+1]; ib++ {
+				jb := B.J[ib]
+				if marker[jb] != ic {
+					marker[jb] = ic
+					nnz++
+				}
+			}
+		}
+		CI[ic+1] = nnz
+	}
+	CJ := make([]int, nnz)
+	CData := make([]float64, nnz)
+	for i := range marker {
+		marker[i] = -1
+	}
+	counter := 0
+	for ic := 0; ic < nrows; ic++ {
+		rowStart := counter
+		for ia := A.I[ic]; ia < A.I[ic+1]; ia++ {
+			ja := A.J[ia]
+			aEntry := A.Data[ia]
+			for ib := B.I[ja]; ib < B.I[ja+1]; ib++ {
+				jb := B.J[ib]
+				prod := aEntry * B.Data[ib]
+				if marker[jb] < rowStart {
+					marker[jb] = counter
+					CJ[counter] = jb
+					CData[counter] = prod
+					counter++
+				} else {
+					CData[marker[jb]] += prod
+				}
+			}
+		}
+	}
+	C := &SparseMatrix{
+		I: CI, J: CJ, Data: CData,
+		h: nrows, w: ncols,
+		finalized: true,
+	}
+	C.sortRows()
+	return C
+}
+
+// RAP returns the triple product P^T A P.
+// A is square and finalized. P is finalized and has one row per column of A.
+// This is the projector product used by MFEM's RAP (R = P^T, then R*(A*P)).
+func RAP(A, P *SparseMatrix) *SparseMatrix {
+	A.requireFinalized("RAP")
+	P.requireFinalized("RAP")
+	if A.h != A.w {
+		panic(fmt.Sprintf("linalg: RAP: A must be square, not %d x %d", A.h, A.w))
+	}
+	if P.h != A.w {
+		panic(fmt.Sprintf("linalg: RAP: rows of P (%d) must equal the size of A (%d)", P.h, A.w))
+	}
+	AP := Mult(A, P)
+	PT := P.Transpose()
+	return Mult(PT, AP)
+}
+
+// sortRows orders each CSR row by increasing column index.
+func (m *SparseMatrix) sortRows() {
+	for i := 0; i < m.h; i++ {
+		lo, hi := m.I[i], m.I[i+1]
+		for a := lo + 1; a < hi; a++ {
+			col, val := m.J[a], m.Data[a]
+			b := a
+			for b > lo && m.J[b-1] > col {
+				m.J[b] = m.J[b-1]
+				m.Data[b] = m.Data[b-1]
+				b--
+			}
+			m.J[b] = col
+			m.Data[b] = val
+		}
+	}
+}
