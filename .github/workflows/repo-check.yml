@@ -97,6 +97,7 @@ jobs:
 
       - name: get astyle
         run: |
+          sudo apt-get update
           sudo apt-get install astyle
 
       - name: style check
@@ -114,6 +115,7 @@ jobs:
 
       - name: get doxygen and graphviz
         run: |
+          sudo apt-get update
           sudo apt-get install doxygen graphviz
 
       - name: update doxygen config file
