@@ -10,7 +10,15 @@
 // CONTRIBUTING.md for details.
 
 // Package linalg is the serial vector, matrix, and Krylov subset used by
-// example 1. Signatures are fixed by docs/ARCHITECTURE.md.
+// example 1, plus dense factorization, Jacobi smoothing, MINRES, GMRES,
+// block operators, a small complex matrix, and forward Euler / RK4.
+//
+// External-library wrappers named by Unimplemented are not ported and have
+// no numerical stand-ins. Signatures fixed by docs/ARCHITECTURE.md stay as
+// they are. Ready stays true.
+//
+// CG and PCG keep MFEM's squared energy tolerance. MINRES and GMRES stop on
+// the Euclidean relative residual ||r||/||b|| instead. See those functions.
 package linalg
 
 // Ready is true once this package implements the contract.
@@ -39,4 +47,7 @@ var (
 	_ Operator = (*SparseMatrix)(nil)
 	_ Operator = (*GSSmoother)(nil)
 	_ Solver   = (*GSSmoother)(nil)
+	_ Operator = (*DSmoother)(nil)
+	_ Solver   = (*DSmoother)(nil)
+	_ Operator = (*BlockOperator)(nil)
 )
