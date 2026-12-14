@@ -170,3 +170,69 @@ func (g *GSSmoother) Mult(x, y *Vector) {
 	g.mat.GaussSeidelForward(x, y)
 	g.mat.GaussSeidelBackward(x, y)
 }
+
+// DSmoother is one Jacobi sweep from a zero guess: y_i = x_i / A_ii.
+// The incoming y is overwritten. This is MFEM DSmoother with type Jacobi,
+// scale 1, one iteration, and iterative_mode false (DiagScale).
+type DSmoother struct {
+	mat *SparseMatrix
+}
+
+func NewDSmoother(m *SparseMatrix) *DSmoother {
+	return &DSmoother{mat: m}
+}
+
+func (d *DSmoother) Height() int {
+	if d.mat == nil {
+		panic("linalg: DSmoother has no matrix")
+	}
+	return d.mat.Height()
+}
+
+func (d *DSmoother) Width() int {
+	if d.mat == nil {
+		panic("linalg: DSmoother has no matrix")
+	}
+	return d.mat.Width()
+}
+
+func (d *DSmoother) SetOperator(op Operator) {
+	m, ok := op.(*SparseMatrix)
+	if !ok || m == nil {
+		panic("linalg: DSmoother.SetOperator: operator must be a non-nil *SparseMatrix")
+	}
+	d.mat = m
+}
+
+// Mult overwrites y with one diagonal scaling of x.
+func (d *DSmoother) Mult(x, y *Vector) {
+	if d.mat == nil {
+		panic("linalg: DSmoother has no matrix")
+	}
+	m := d.mat
+	m.requireFinalized("DSmoother")
+	if m.h != m.w {
+		panic("linalg: DSmoother requires a square matrix")
+	}
+	if x.Size() != m.h || y.Size() != m.h {
+		panic("linalg: DSmoother: vector sizes do not match the matrix")
+	}
+	for i := 0; i < m.h; i++ {
+		diag := 0.0
+		found := false
+		for p := m.I[i]; p < m.I[i+1]; p++ {
+			if m.J[p] == i {
+				diag = m.Data[p]
+				found = true
+				break
+			}
+		}
+		if !found {
+			panic(fmt.Sprintf("linalg: DSmoother: diagonal not found in row %d", i))
+		}
+		if diag == 0 {
+			panic(fmt.Sprintf("linalg: DSmoother: zero diagonal in row %d", i))
+		}
+		y.Data[i] = x.Data[i] / diag
+	}
+}

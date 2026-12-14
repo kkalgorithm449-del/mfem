@@ -376,18 +376,35 @@ func TestMixedStarRefinement(t *testing.T) {
 }
 
 func TestRefineRejectsOtherGeometries(t *testing.T) {
-	hex := readFile(t, "../../data/beam-hex.mesh")
-	if hex.Dimension() != 3 || hex.NE() != 8 || hex.NV() != 36 || hex.ElemGeom[0] != mesh.Cube {
-		t.Fatalf("beam-hex dim=%d NE=%d NV=%d geom=%d", hex.Dimension(), hex.NE(), hex.NV(), hex.ElemGeom[0])
+	wedge := readFile(t, "../../data/beam-wedge.mesh")
+	if wedge.Dimension() != 3 || wedge.NE() != 8 || wedge.ElemGeom[0] != mesh.Wedge {
+		t.Fatalf("beam-wedge dim=%d NE=%d geom=%s", wedge.Dimension(), wedge.NE(), wedge.ElemGeom[0])
 	}
-	if !reflect.DeepEqual(hex.ElemVerts[0], []int{0, 1, 10, 9, 18, 19, 28, 27}) {
-		t.Fatalf("cube vertices %v", hex.ElemVerts[0])
+	if err := wedge.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "wedge") {
+		t.Fatalf("wedge refinement error %v", err)
 	}
-	if err := hex.UniformRefinement(); err == nil {
-		t.Fatal("expected cube refinement to fail")
+	if wedge.NE() != 8 {
+		t.Fatalf("failed refinement mutated the mesh: NE=%d", wedge.NE())
 	}
-	if hex.NE() != 8 || hex.NV() != 36 {
-		t.Fatalf("failed refinement mutated the mesh: NE=%d NV=%d", hex.NE(), hex.NV())
+
+	pyr := readFile(t, "../../data/equilateral-pyramid.mesh")
+	if pyr.NE() != 1 || pyr.NV() != 5 || pyr.ElemGeom[0] != mesh.Pyramid {
+		t.Fatalf("pyramid NE=%d NV=%d geom=%s", pyr.NE(), pyr.NV(), pyr.ElemGeom[0])
+	}
+	if err := pyr.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "pyramid") {
+		t.Fatalf("pyramid refinement error %v", err)
+	}
+	if pyr.NE() != 1 || pyr.NV() != 5 {
+		t.Fatalf("failed refinement mutated the mesh: NE=%d NV=%d", pyr.NE(), pyr.NV())
+	}
+
+	mixed := readFile(t, "../../data/fichera-mixed.mesh")
+	ne, nv := mixed.NE(), mixed.NV()
+	if err := mixed.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "wedge") {
+		t.Fatalf("mixed mesh refinement error %v", err)
+	}
+	if mixed.NE() != ne || mixed.NV() != nv {
+		t.Fatal("failed refinement mutated the mixed mesh")
 	}
 
 	badBdr := readString(t, `
@@ -475,11 +492,11 @@ func TestReadRejects(t *testing.T) {
 		{name: "v1.3", path: "../../data/compass.mesh", want: "v1.3"},
 		{name: "v1.1", src: "MFEM mesh v1.1\ndimension\n2\n", want: "v1.1"},
 		{name: "nc", src: "MFEM NC mesh v1.0\n", want: "header"},
-		{name: "inline", src: "MFEM INLINE mesh v1.0\n", want: "header"},
+		{name: "inline", src: "MFEM INLINE mesh v1.0\n", want: "type"},
 		{name: "nurbs header", src: "MFEM NURBS mesh v1.0\n", want: "NURBS"},
 		{name: "nurbs section", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 2 0 1 2\nvertices\n3\n2\n0 0\n1 0\n0 1\nnurbs\n1\n", want: "NURBS"},
 		{name: "nodes keyword", src: "MFEM mesh v1.0\ndimension\n2\nelements\n0\nvertices\n1\nnodes\n", want: "nodes"},
-		{name: "bad geom", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 6 0 1 2 3 4 5\nvertices\n6\n2\n0 0\n1 0\n0 1\n1 1\n2 0\n2 1\n", want: "geometry"},
+		{name: "bad geom", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 8 0 1 2 3 4 5\nvertices\n6\n2\n0 0\n1 0\n0 1\n1 1\n2 0\n2 1\n", want: "geometry"},
 		{name: "short element", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 2 0 1\nvertices\n3\n2\n0 0\n1 0\n0 1\n", want: "vertices"},
 		{name: "vertex range", src: "MFEM mesh v1.0\ndimension\n2\nelements\n1\n1 2 0 1 9\nvertices\n3\n2\n0 0\n1 0\n0 1\n", want: "vertex"},
 		{name: "section order", src: "MFEM mesh v1.0\nvertices\n0\n2\n", want: "dimension"},

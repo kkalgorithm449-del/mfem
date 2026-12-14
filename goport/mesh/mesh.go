@@ -9,8 +9,17 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Package mesh reads MFEM mesh v1.0 and refines triangles and quadrilaterals.
-// Signatures are fixed by docs/ARCHITECTURE.md.
+// Package mesh reads MFEM mesh v1.0, inline meshes, and legacy ASCII VTK
+// unstructured grids, and uniformly refines triangles, quadrilaterals,
+// tetrahedra, and hexahedra.
+//
+// Signatures fixed by docs/ARCHITECTURE.md stay in place. Wedge and pyramid
+// elements are read; UniformRefinement returns an error that names that
+// geometry instead of skipping them.
+//
+// The C++ sources ncmesh.cpp, nurbs.cpp, pmesh.cpp, and pumi.cpp are not
+// ported. Their names are the string constants in unimplemented.go. Nothing
+// in this package stubs those features as successful no-ops.
 package mesh
 
 import (
@@ -32,6 +41,8 @@ const (
 	Square      Geom = 3
 	Tetrahedron Geom = 4
 	Cube        Geom = 5
+	Wedge       Geom = 6 // MFEM Geometry::PRISM
+	Pyramid     Geom = 7
 )
 
 // Mesh is a conforming serial mesh.
@@ -67,31 +78,61 @@ func (m *Mesh) NBE() int { return len(m.BdrVerts) }
 
 // BdrAttributes returns sorted unique boundary attributes, ascending.
 func (m *Mesh) BdrAttributes() []int {
-	if m == nil || len(m.BdrAttr) == 0 {
+	if m == nil {
 		return []int{}
 	}
-	attrs := make([]int, len(m.BdrAttr))
-	copy(attrs, m.BdrAttr)
+	return uniqueSorted(m.BdrAttr)
+}
+
+// Attributes returns sorted unique element attributes, ascending.
+func (m *Mesh) Attributes() []int {
+	if m == nil {
+		return []int{}
+	}
+	return uniqueSorted(m.ElemAttr)
+}
+
+// MaxBdrAttribute returns 0 when there is no boundary.
+func (m *Mesh) MaxBdrAttribute() int {
+	if m == nil {
+		return 0
+	}
+	return maxAttr(m.BdrAttr)
+}
+
+// MaxAttribute returns 0 when there are no elements.
+func (m *Mesh) MaxAttribute() int {
+	if m == nil {
+		return 0
+	}
+	return maxAttr(m.ElemAttr)
+}
+
+func uniqueSorted(a []int) []int {
+	if len(a) == 0 {
+		return []int{}
+	}
+	attrs := make([]int, len(a))
+	copy(attrs, a)
 	sort.Ints(attrs)
 	n := 1
-	for _, a := range attrs[1:] {
-		if a != attrs[n-1] {
-			attrs[n] = a
+	for _, v := range attrs[1:] {
+		if v != attrs[n-1] {
+			attrs[n] = v
 			n++
 		}
 	}
 	return attrs[:n:n]
 }
 
-// MaxBdrAttribute returns 0 when there is no boundary.
-func (m *Mesh) MaxBdrAttribute() int {
-	if m == nil || len(m.BdrAttr) == 0 {
+func maxAttr(a []int) int {
+	if len(a) == 0 {
 		return 0
 	}
-	max := m.BdrAttr[0]
-	for _, a := range m.BdrAttr[1:] {
-		if a > max {
-			max = a
+	max := a[0]
+	for _, v := range a[1:] {
+		if v > max {
+			max = v
 		}
 	}
 	return max
@@ -119,18 +160,8 @@ func (m *Mesh) MarkExternalBoundaries(marker []int) {
 }
 
 func vertexCount(g Geom) (int, bool) {
-	switch g {
-	case Point:
-		return 1, true
-	case Segment:
-		return 2, true
-	case Triangle:
-		return 3, true
-	case Square, Tetrahedron:
-		return 4, true
-	case Cube:
-		return 8, true
-	default:
+	if g < Point || g > Pyramid {
 		return 0, false
 	}
+	return NumVerts(g), true
 }

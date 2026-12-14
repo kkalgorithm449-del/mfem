@@ -87,6 +87,38 @@ func rejectKeyword(line string) error {
 	return nil
 }
 
+const (
+	formatMFEM = iota
+	formatVTK
+	formatInline
+	formatXMLVTK
+)
+
+func firstContentLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		s := strings.TrimSpace(line)
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func detectFormat(text string) int {
+	line := firstContentLine(text)
+	low := strings.ToLower(line)
+	switch {
+	case strings.HasPrefix(low, "<?xml") || strings.HasPrefix(low, "<vtkfile"):
+		return formatXMLVTK
+	case strings.HasPrefix(line, "# vtk DataFile Version"):
+		return formatVTK
+	case line == "MFEM INLINE mesh v1.0":
+		return formatInline
+	default:
+		return formatMFEM
+	}
+}
+
 func checkHeader(line string) error {
 	if strings.Contains(strings.ToLower(line), "nurbs") {
 		return errNURBS
@@ -267,6 +299,15 @@ func ReadMesh(r io.Reader) (*Mesh, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
+	}
+	text := strings.TrimPrefix(string(data), "\uFEFF")
+	switch detectFormat(text) {
+	case formatVTK:
+		return readVTK(text)
+	case formatInline:
+		return readInline(text)
+	case formatXMLVTK:
+		return nil, errors.New("mesh: XML VTK is not supported")
 	}
 	p := newParser(data)
 	header, err := p.must("header")
