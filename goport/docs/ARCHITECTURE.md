@@ -72,10 +72,16 @@ func (t *Table) MakeJ()
 func (t *Table) AddConnection(r, c int)
 func (t *Table) ShiftUpI()
 
-// Finalize sorts each row and drops duplicate columns. It is idempotent.
+// Finalize drops columns equal to -1 and compacts the rows, matching MFEM
+// Table::Finalize. It does not sort. It is idempotent when no entry is -1.
 func (t *Table) Finalize()
 
-// MakeFromPairs builds a finalized table. rows[k] connects to cols[k].
+// SortRows sorts each row into ascending column order. It does not drop
+// duplicates. Call it only after ShiftUpI or an equivalent finished CSR.
+func (t *Table) SortRows()
+
+// MakeFromPairs builds a table whose row r contains every cols[k] with
+// rows[k] == r, sorted and with duplicates removed.
 func MakeFromPairs(nrows int, rows, cols []int) *Table
 
 // PairHash maps an unordered vertex pair to an integer id.
@@ -90,8 +96,21 @@ func MaxInt(a []int) int          // 0 on empty
 func UniqueSorted(a []int) []int  // returns a new slice
 ```
 
-`Row` on an unfinished table may panic. Tests must cover the build protocol,
-`Finalize` dedup, and `PairHash` collision behavior past the initial capacity.
+`Row` on an unfinished table may panic. Tests must cover the build protocol
+(counts, then cursors, then `ShiftUpI`), `Finalize` removal of `-1`,
+`SortRows`, `MakeFromPairs` dedup, and `PairHash` growth past the initial
+capacity.
+
+The build protocol matches MFEM `Table`:
+
+- `MakeI(nrows)` sets the row count and zeroes `I` with length `nrows+1`.
+- `AddAColumnInRow(r)` increments the counter stored in `I[r]`.
+- `MakeJ` turns those counters into write cursors and allocates `J`. After it
+  returns, `I[i]` is the next slot for row `i`, and `I[nrows]` is the total
+  number of connections.
+- `AddConnection(r, c)` writes `c` at `J[I[r]]` and increments `I[r]`.
+- `ShiftUpI` moves those advanced cursors up by one index so `I` becomes a
+  standard CSR row pointer with `I[0] == 0`.
 
 ## linalg
 

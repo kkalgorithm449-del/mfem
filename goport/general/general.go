@@ -70,6 +70,10 @@ func (t *Table) Finalize() {
 	stub("Table.Finalize")
 }
 
+func (t *Table) SortRows() {
+	stub("Table.SortRows")
+}
+
 // MakeFromPairs builds a finalized table. rows[k] connects to cols[k].
 func MakeFromPairs(nrows int, rows, cols []int) *Table {
 	stub("MakeFromPairs")
