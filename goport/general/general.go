@@ -9,8 +9,13 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Package general holds CSR tables and small integer maps used by the mesh
-// and degree-of-freedom code. Signatures are fixed by docs/ARCHITECTURE.md.
+// Package general holds CSR tables, integer sets, and the small numeric
+// helpers used by mesh and degree-of-freedom code. Signatures of Table,
+// PairHash, MaxInt, and UniqueSorted are fixed by docs/ARCHITECTURE.md.
+//
+// Entry points that only call CUDA, HIP, OCCA, RAJA, Umpire, Enzyme, ADIOS2,
+// or tinyxml2 are not implemented. Their names are listed in Unimplemented.
+// mfem_error aborts in C++; Errorf returns an error instead.
 package general
 
 import "sort"
