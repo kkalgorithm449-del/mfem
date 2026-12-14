@@ -1,4 +1,4 @@
-# Copyright (c) 2010-2024, Lawrence Livermore National Security, LLC. Produced
+# Copyright (c) 2010-2025, Lawrence Livermore National Security, LLC. Produced
 # at the Lawrence Livermore National Laboratory. All Rights reserved. See files
 # LICENSE and NOTICE for details. LLNL-CODE-806117.
 #
@@ -120,11 +120,18 @@ runs:
         fi
         echo "Installing Hypre"
         cd ${{ inputs.dir }};
+        # -std=gnu11 rejects hypre 2.19's `typedef HYPRE_Int bool` under C23.
+        # MSVC does not accept that flag.
+        c_std=""
+        cxx_std=""
+        if [[ "${{ runner.os }}" != "Windows" ]]; then
+          c_std="-DCMAKE_C_FLAGS=-std=gnu11"
+          cxx_std="-DCMAKE_CXX_FLAGS=-std=gnu++17"
+        fi
         cmake -Hsrc -Bbuild \
           ${hypre_options} \
           -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_C_FLAGS=-std=gnu11 \
-          -DCMAKE_CXX_FLAGS=-std=gnu++17 \
+          ${c_std} ${cxx_std} \
           -DCMAKE_INSTALL_PREFIX=install
         cmake --build build --config Release --parallel 3
         cmake --install build --config Release
