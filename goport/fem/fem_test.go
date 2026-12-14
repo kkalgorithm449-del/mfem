@@ -23,152 +23,21 @@ func closeTo(a, b, tol float64) bool {
 	return math.Abs(a-b) <= tol
 }
 
-func TestReferenceShapes(t *testing.T) {
-	triNodes := [][2]float64{{0, 0}, {1, 0}, {0, 1}}
-	for i, p := range triNodes {
-		b := referenceBasis(mesh.Triangle, p[0], p[1])
-		if b.n != 3 {
-			t.Fatalf("triangle dofs = %d", b.n)
-		}
-		sum := 0.0
-		for j := 0; j < 3; j++ {
-			want := 0.0
-			if i == j {
-				want = 1
-			}
-			if !closeTo(b.phi[j], want, 1e-15) {
-				t.Fatalf("phi_%d(%v) = %v, want %v", j, p, b.phi[j], want)
-			}
-			sum += b.phi[j]
-		}
-		if !closeTo(sum, 1, 1e-15) {
-			t.Fatalf("triangle shape sum at %v = %v", p, sum)
-		}
-	}
-
-	mid := referenceBasis(mesh.Triangle, 1.0/3.0, 1.0/3.0)
-	for j := 0; j < 3; j++ {
-		if !closeTo(mid.phi[j], 1.0/3.0, 1e-15) {
-			t.Fatalf("centroid phi_%d = %v", j, mid.phi[j])
-		}
-	}
-	wantGrad := [3][2]float64{{-1, -1}, {1, 0}, {0, 1}}
-	for j := 0; j < 3; j++ {
-		for d := 0; d < 2; d++ {
-			if !closeTo(mid.dphi[j][d], wantGrad[j][d], 1e-15) {
-				t.Fatalf("tri grad_%d[%d] = %v", j, d, mid.dphi[j][d])
-			}
-		}
-	}
-
-	quadNodes := [][2]float64{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
-	for i, p := range quadNodes {
-		b := referenceBasis(mesh.Square, p[0], p[1])
-		if b.n != 4 {
-			t.Fatalf("square dofs = %d", b.n)
-		}
-		for j := 0; j < 4; j++ {
-			want := 0.0
-			if i == j {
-				want = 1
-			}
-			if !closeTo(b.phi[j], want, 1e-15) {
-				t.Fatalf("square phi_%d(%v) = %v, want %v", j, p, b.phi[j], want)
-			}
-		}
-	}
-	center := referenceBasis(mesh.Square, 0.5, 0.5)
-	for j := 0; j < 4; j++ {
-		if !closeTo(center.phi[j], 0.25, 1e-15) {
-			t.Fatalf("square center phi_%d = %v", j, center.phi[j])
-		}
-	}
-
-	// Gradients from the architecture, evaluated at (0.25, 0.75).
-	x, y := 0.25, 0.75
-	g := referenceBasis(mesh.Square, x, y)
-	want := [4][2]float64{
-		{-(1 - y), -(1 - x)},
-		{1 - y, -x},
-		{y, x},
-		{-y, 1 - x},
-	}
-	var gsum [2]float64
-	for j := 0; j < 4; j++ {
-		for d := 0; d < 2; d++ {
-			if !closeTo(g.dphi[j][d], want[j][d], 1e-15) {
-				t.Fatalf("square grad_%d[%d] = %v, want %v", j, d, g.dphi[j][d], want[j][d])
-			}
-			gsum[d] += g.dphi[j][d]
-		}
-	}
-	if !closeTo(gsum[0], 0, 1e-15) || !closeTo(gsum[1], 0, 1e-15) {
-		t.Fatalf("square gradient sum = %v", gsum)
-	}
-}
-
-func TestReferenceGradientsMatchShapes(t *testing.T) {
-	check := func(geom mesh.Geom, x, y float64, n int) {
-		t.Helper()
-		h := 1e-4
-		base := referenceBasis(geom, x, y)
-		px := referenceBasis(geom, x+h, y)
-		mx := referenceBasis(geom, x-h, y)
-		py := referenceBasis(geom, x, y+h)
-		my := referenceBasis(geom, x, y-h)
-		for i := 0; i < n; i++ {
-			dx := (px.phi[i] - mx.phi[i]) / (2 * h)
-			dy := (py.phi[i] - my.phi[i]) / (2 * h)
-			if !closeTo(dx, base.dphi[i][0], 1e-9) || !closeTo(dy, base.dphi[i][1], 1e-9) {
-				t.Fatalf("%v dof %d finite-difference grad (%v,%v), analytic (%v,%v)",
-					geom, i, dx, dy, base.dphi[i][0], base.dphi[i][1])
-			}
-		}
-	}
-	check(mesh.Triangle, 0.2, 0.3, 3)
-	check(mesh.Square, 0.3, 0.7, 4)
-}
-
-func TestRightTriangleJacobian(t *testing.T) {
-	verts := [][3]float64{{0, 0, 7}, {1, 0, -4}, {0, 1, 2}}
-	for _, p := range [][2]float64{{0, 0}, {1.0 / 3.0, 1.0 / 3.0}, {0.2, 0.1}} {
-		b := referenceBasis(mesh.Triangle, p[0], p[1])
-		J, det := jacobian(verts, 2, b.dphi, b.n)
-		if !closeTo(det, 1, 1e-15) {
-			t.Fatalf("det(J) at %v = %v, want 1", p, det)
-		}
-		ident := [2][2]float64{{1, 0}, {0, 1}}
-		for i := 0; i < 2; i++ {
-			for j := 0; j < 2; j++ {
-				if !closeTo(J[i][j], ident[i][j], 1e-15) {
-					t.Fatalf("J[%d][%d] at %v = %v", i, j, p, J[i][j])
-				}
-			}
-		}
-		for i := 0; i < b.n; i++ {
-			g := physicalGrad(J, det, b.dphi[i])
-			if !closeTo(g[0], b.dphi[i][0], 1e-15) || !closeTo(g[1], b.dphi[i][1], 1e-15) {
-				t.Fatalf("physical grad %d = %v", i, g)
-			}
-		}
-	}
-
-	flipped := [][3]float64{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}}
-	b := referenceBasis(mesh.Triangle, 0, 0)
-	_, det := jacobian(flipped, 2, b.dphi, b.n)
-	if !closeTo(det, -1, 1e-15) {
-		t.Fatalf("flipped det = %v, want -1", det)
-	}
-}
-
 func TestUnitSquareDiffusionAndLoad(t *testing.T) {
-	verts := [][3]float64{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}
-	b := referenceBasis(mesh.Square, 0.2, 0.4)
-	_, det := jacobian(verts, 2, b.dphi, b.n)
-	if !closeTo(det, 1, 1e-12) {
-		t.Fatalf("unit square det = %v", det)
+	m := &mesh.Mesh{
+		Dim:       2,
+		Vertices:  [][3]float64{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}},
+		ElemGeom:  []mesh.Geom{mesh.Square},
+		ElemAttr:  []int{1},
+		ElemVerts: [][]int{{0, 1, 2, 3}},
 	}
-
+	fs, err := NewH1Space(m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewBilinearForm(fs)
+	a.AddDiffusion(1)
+	a.Assemble()
 	// Analytical grad-grad matrix on the unit square.
 	want := [4][4]float64{
 		{2.0 / 3.0, -1.0 / 6.0, -1.0 / 3.0, -1.0 / 6.0},
@@ -176,27 +45,29 @@ func TestUnitSquareDiffusionAndLoad(t *testing.T) {
 		{-1.0 / 3.0, -1.0 / 6.0, 2.0 / 3.0, -1.0 / 6.0},
 		{-1.0 / 6.0, -1.0 / 3.0, -1.0 / 6.0, 2.0 / 3.0},
 	}
-	el := elementDiffusion(2, mesh.Square, verts, 1, 0)
+	A := a.Matrix()
 	for i := 0; i < 4; i++ {
 		sum := 0.0
 		for j := 0; j < 4; j++ {
-			if !closeTo(el.At(i, j), want[i][j], 1e-12) {
-				t.Fatalf("A[%d][%d] = %v, want %v", i, j, el.At(i, j), want[i][j])
+			if !closeTo(A.At(i, j), want[i][j], 1e-12) {
+				t.Fatalf("A[%d][%d] = %v, want %v", i, j, A.At(i, j), want[i][j])
 			}
-			sum += el.At(i, j)
+			sum += A.At(i, j)
 		}
 		if !closeTo(sum, 0, 1e-12) {
 			t.Fatalf("row %d sum = %v", i, sum)
 		}
 	}
 
-	load := elementLoad(2, mesh.Square, verts, 1, 0)
+	lf := NewLinearForm(fs)
+	lf.AddDomainLF(1)
+	lf.Assemble()
 	sum := 0.0
-	for i, v := range load {
-		if !closeTo(v, 0.25, 1e-12) {
-			t.Fatalf("load[%d] = %v, want 1/4", i, v)
+	for i := 0; i < 4; i++ {
+		if !closeTo(lf.Vector().At(i), 0.25, 1e-12) {
+			t.Fatalf("load[%d] = %v, want 1/4", i, lf.Vector().At(i))
 		}
-		sum += v
+		sum += lf.Vector().At(i)
 	}
 	if !closeTo(sum, 1, 1e-12) {
 		t.Fatalf("load sum = %v, want 1", sum)
@@ -204,17 +75,24 @@ func TestUnitSquareDiffusionAndLoad(t *testing.T) {
 }
 
 func TestRectangleArea(t *testing.T) {
-	// (0,0), (2,0), (2,1), (0,1) has det(J) = 2 and area 2.
-	verts := [][3]float64{{0, 0, 0}, {2, 0, 0}, {2, 1, 0}, {0, 1, 0}}
-	b := referenceBasis(mesh.Square, 0.3, 0.8)
-	_, det := jacobian(verts, 2, b.dphi, b.n)
-	if !closeTo(det, 2, 1e-12) {
-		t.Fatalf("det = %v, want 2", det)
+	// (0,0), (2,0), (2,1), (0,1) has area 2.
+	m := &mesh.Mesh{
+		Dim:       2,
+		Vertices:  [][3]float64{{0, 0, 0}, {2, 0, 0}, {2, 1, 0}, {0, 1, 0}},
+		ElemGeom:  []mesh.Geom{mesh.Square},
+		ElemAttr:  []int{1},
+		ElemVerts: [][]int{{0, 1, 2, 3}},
 	}
-	load := elementLoad(2, mesh.Square, verts, 1, 0)
+	fs, err := NewH1Space(m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf := NewLinearForm(fs)
+	lf.AddDomainLF(1)
+	lf.Assemble()
 	sum := 0.0
-	for _, v := range load {
-		sum += v
+	for i := 0; i < lf.Vector().Size(); i++ {
+		sum += lf.Vector().At(i)
 	}
 	if !closeTo(sum, 2, 1e-12) {
 		t.Fatalf("area integral = %v, want 2", sum)
@@ -251,52 +129,26 @@ func centerMesh() *mesh.Mesh {
 }
 
 func TestCenterElementIntegrals(t *testing.T) {
-	m := centerMesh()
-	// First triangle (0,0), (1,0), (0.5,0.5). det(J) = 1/2, area = 1/4.
-	verts := elementVertices(m, m.ElemVerts[0])
-	b := referenceBasis(mesh.Triangle, 1.0/3.0, 1.0/3.0)
-	_, det := jacobian(verts, 2, b.dphi, b.n)
-	if !closeTo(det, 0.5, 1e-12) {
-		t.Fatalf("center triangle det = %v, want 1/2", det)
+	fs, err := NewH1Space(centerMesh(), 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	el := elementDiffusion(2, mesh.Triangle, verts, 1, 0)
-	// |grad phi_center|^2 integrates to 1 on this triangle.
-	if !closeTo(el.At(2, 2), 1, 1e-12) {
-		t.Fatalf("local center stiffness = %v, want 1", el.At(2, 2))
+	a := NewBilinearForm(fs)
+	a.AddDiffusion(1)
+	a.Assemble()
+	// Four triangles each contribute 1 to the center diagonal, so the
+	// assembled stiffness is 4. The center load is 1/3, and u = 1/12.
+	if !closeTo(a.Matrix().At(4, 4), 4, 1e-12) {
+		t.Fatalf("center stiffness = %v, want 4", a.Matrix().At(4, 4))
 	}
-	load := elementLoad(2, mesh.Triangle, verts, 1, 0)
-	for i, v := range load {
-		if !closeTo(v, 1.0/12.0, 1e-12) {
-			t.Fatalf("local load[%d] = %v, want 1/12", i, v)
-		}
+	lf := NewLinearForm(fs)
+	lf.AddDomainLF(1)
+	lf.Assemble()
+	if !closeTo(lf.Vector().At(4), 1.0/3.0, 1e-12) {
+		t.Fatalf("center load = %v, want 1/3", lf.Vector().At(4))
 	}
-
-	var stiff float64
-	var rhs float64
-	for e, ids := range m.ElemVerts {
-		ev := elementVertices(m, ids)
-		ae := elementDiffusion(2, m.ElemGeom[e], ev, 1, e)
-		be := elementLoad(2, m.ElemGeom[e], ev, 1, e)
-		for a, id := range ids {
-			if id == 4 {
-				rhs += be[a]
-				for c, jd := range ids {
-					if jd == 4 {
-						stiff += ae.At(a, c)
-					}
-				}
-			}
-		}
-	}
-	if !closeTo(stiff, 4, 1e-12) {
-		t.Fatalf("center stiffness = %v, want 4", stiff)
-	}
-	if !closeTo(rhs, 1.0/3.0, 1e-12) {
-		t.Fatalf("center load = %v, want 1/3", rhs)
-	}
-	if !closeTo(rhs/stiff, 1.0/12.0, 1e-12) {
-		t.Fatalf("u = %v, want 1/12", rhs/stiff)
+	if !closeTo(lf.Vector().At(4)/a.Matrix().At(4, 4), 1.0/12.0, 1e-12) {
+		t.Fatalf("u = %v, want 1/12", lf.Vector().At(4)/a.Matrix().At(4, 4))
 	}
 }
 

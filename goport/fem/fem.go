@@ -10,13 +10,16 @@
 // CONTRIBUTING.md for details.
 
 // Package fem assembles order-1 H1 Poisson forms on triangles and squares.
-// Signatures are fixed by docs/ARCHITECTURE.md.
+// Quadrature and shape functions live in goport/fem/discretize. This package
+// keeps the example-1 signatures from docs/ARCHITECTURE.md and calls that
+// code for the triangle and square cases it already supports.
 package fem
 
 import (
 	"fmt"
 	"sort"
 
+	"mfem.org/goport/fem/discretize"
 	"mfem.org/goport/linalg"
 	"mfem.org/goport/mesh"
 )
@@ -24,9 +27,10 @@ import (
 // Ready is true once this package implements the contract.
 var Ready = true
 
-// FiniteElementSpace is a scalar continuous H1 space. Dof i is mesh vertex i.
+// FiniteElementSpace is a scalar continuous H1 space. For the order-1
+// triangles and squares this package accepts, dof i is mesh vertex i.
 type FiniteElementSpace struct {
-	mesh *mesh.Mesh
+	inner *discretize.FiniteElementSpace
 }
 
 // NewH1Space builds an order-1 Lagrange space. order must be 1, the mesh
@@ -64,19 +68,23 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 			}
 		}
 	}
-	return &FiniteElementSpace{mesh: m}, nil
+	inner, err := discretize.NewH1Space(m, order)
+	if err != nil {
+		return nil, err
+	}
+	return &FiniteElementSpace{inner: inner}, nil
 }
 
-func (fs *FiniteElementSpace) Mesh() *mesh.Mesh { return fs.mesh }
+func (fs *FiniteElementSpace) Mesh() *mesh.Mesh { return fs.inner.Mesh() }
 
 // TrueVSize is the number of vertices. Dof i is vertex i.
-func (fs *FiniteElementSpace) TrueVSize() int { return fs.mesh.NV() }
+func (fs *FiniteElementSpace) TrueVSize() int { return fs.inner.TrueVSize() }
 
 // EssentialTrueDofs returns sorted unique vertex dofs that lie on a boundary
 // element whose attribute a satisfies a-1 < len(essBdr) && essBdr[a-1] != 0.
 func (fs *FiniteElementSpace) EssentialTrueDofs(essBdr []int) []int {
 	seen := make(map[int]struct{})
-	m := fs.mesh
+	m := fs.Mesh()
 	nbe := len(m.BdrVerts)
 	if len(m.BdrAttr) < nbe {
 		nbe = len(m.BdrAttr)
@@ -118,7 +126,7 @@ func (g *GridFunction) Space() *FiniteElementSpace { return g.space }
 // LinearForm is a load vector on a finite element space.
 type LinearForm struct {
 	space     *FiniteElementSpace
-	v         *linalg.Vector
+	form      *discretize.LinearForm
 	coefs     []float64
 	assembled bool
 }
@@ -126,7 +134,7 @@ type LinearForm struct {
 func NewLinearForm(fs *FiniteElementSpace) *LinearForm {
 	return &LinearForm{
 		space: fs,
-		v:     linalg.NewVector(fs.TrueVSize()),
+		form:  discretize.NewLinearForm(fs.inner),
 	}
 }
 
@@ -138,32 +146,28 @@ func (lf *LinearForm) AddDomainLF(coef float64) {
 
 // Assemble rebuilds the load vector from the domain integrators.
 func (lf *LinearForm) Assemble() {
-	lf.v.SetAll(0)
-	coef := 0.0
-	for _, c := range lf.coefs {
-		coef += c
-	}
-	if coef != 0 {
-		m := lf.space.mesh
-		dim := m.Dimension()
-		for e, ids := range m.ElemVerts {
-			local := elementLoad(dim, m.ElemGeom[e], elementVertices(m, ids), coef, e)
-			// Scatter into the linear form at the element vertex dofs.
-			for a, id := range ids {
-				lf.v.Set(id, lf.v.At(id)+local[a])
-			}
+	form := discretize.NewLinearForm(lf.space.inner)
+	if len(lf.coefs) > 0 {
+		coef := 0.0
+		for _, c := range lf.coefs {
+			coef += c
 		}
+		form.AddDomainIntegrator(discretize.NewDomainLFIntegrator(discretize.ConstantCoefficient{Value: coef}))
 	}
+	if err := form.Assemble(); err != nil {
+		panic(err)
+	}
+	lf.form = form
 	lf.assembled = true
 }
 
-func (lf *LinearForm) Vector() *linalg.Vector { return lf.v }
+func (lf *LinearForm) Vector() *linalg.Vector { return lf.form.Vector() }
 
 // BilinearForm is a stiffness matrix on a finite element space.
 type BilinearForm struct {
 	space     *FiniteElementSpace
+	form      *discretize.BilinearForm
 	diffusion []float64
-	mat       *linalg.SparseMatrix
 	assembled bool
 }
 
@@ -174,42 +178,38 @@ func NewBilinearForm(fs *FiniteElementSpace) *BilinearForm {
 // AddDiffusion adds a constant-coefficient diffusion integrator.
 func (bf *BilinearForm) AddDiffusion(coef float64) {
 	bf.diffusion = append(bf.diffusion, coef)
-	if bf.assembled {
-		// The next Assemble builds a new matrix instead of adding twice.
-		bf.mat = nil
-		bf.assembled = false
-	}
+	bf.form = nil
+	bf.assembled = false
 }
 
-// Assemble builds the sparse matrix and scatters each element matrix with
-// AddSubMatrix, using the element vertex ids as the row and column dofs.
+// Assemble builds the sparse matrix. A second call is a no-op until another
+// integrator is added. Element matrices come from discretize.
 func (bf *BilinearForm) Assemble() {
 	if bf.assembled {
 		return
 	}
-	mat := bf.Matrix()
-	coef := 0.0
-	for _, c := range bf.diffusion {
-		coef += c
-	}
-	if coef != 0 {
-		m := bf.space.mesh
-		dim := m.Dimension()
-		for e, ids := range m.ElemVerts {
-			el := elementDiffusion(dim, m.ElemGeom[e], elementVertices(m, ids), coef, e)
-			mat.AddSubMatrix(ids, ids, el)
+	form := discretize.NewBilinearForm(bf.space.inner)
+	if len(bf.diffusion) > 0 {
+		coef := 0.0
+		for _, c := range bf.diffusion {
+			coef += c
 		}
+		form.AddDiffusion(discretize.ConstantCoefficient{Value: coef})
 	}
+	if err := form.Assemble(); err != nil {
+		panic(err)
+	}
+	bf.form = form
 	bf.assembled = true
 }
 
-// Matrix returns the sparse matrix used for assembly.
+// Matrix returns the sparse matrix from the last Assemble.
+// Before Assemble it is nil.
 func (bf *BilinearForm) Matrix() *linalg.SparseMatrix {
-	if bf.mat == nil {
-		n := bf.space.TrueVSize()
-		bf.mat = linalg.NewSparseMatrix(n, n)
+	if bf.form == nil {
+		return nil
 	}
-	return bf.mat
+	return bf.form.Matrix()
 }
 
 // FormLinearSystem assembles if needed, copies x and b, finalizes the matrix,

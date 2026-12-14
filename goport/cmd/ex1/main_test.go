@@ -14,9 +14,13 @@ package main
 import (
 	"bytes"
 	"io"
+	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"mfem.org/goport/fem/discretize"
 	"mfem.org/goport/mesh"
 )
 
@@ -69,12 +73,122 @@ func TestRefinementStaysWithinCap(t *testing.T) {
 
 func TestOrderRejected(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run([]string{"-o", "2", "-vis"}, io.Discard, &stderr)
+	code := run([]string{"-m", centerQuadPath(t), "-o", "3", "-r", "0", "-vis"}, io.Discard, &stderr)
 	if code == 0 {
-		t.Fatal("order 2 exited 0")
+		t.Fatal("order 3 exited 0")
 	}
 	if !strings.Contains(stderr.String(), "order") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func centerQuadPath(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join("..", "..", "testdata", "center-quad.mesh")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCenterQuadOrder1(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	x, code := solve([]string{"-m", centerQuadPath(t), "-o", "1", "-r", "0", "-no-vis"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Number of finite element unknowns: 5\n") {
+		t.Fatalf("stdout = %q", out)
+	}
+	if !strings.Contains(out, "Size of linear system: 5\n") {
+		t.Fatalf("stdout = %q", out)
+	}
+	if x == nil || x.Size() != 5 {
+		t.Fatalf("solution size = %v", x)
+	}
+	for _, i := range []int{0, 1, 2, 3} {
+		if math.Abs(x.At(i)) > 1e-8 {
+			t.Fatalf("corner %d = %v, want 0", i, x.At(i))
+		}
+	}
+	if math.Abs(x.At(4)-1.0/12.0) > 1e-8 {
+		t.Fatalf("center = %v, want 1/12", x.At(4))
+	}
+}
+
+func TestSquareOrder2(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "square.mesh")
+	meshText := `MFEM mesh v1.0
+
+dimension
+2
+
+elements
+1
+1 3 0 1 2 3
+
+boundary
+4
+1 1 0 1
+1 1 1 2
+1 1 2 3
+1 1 3 0
+
+vertices
+4
+2
+0 0
+1 0
+1 1
+0 1
+`
+	if err := os.WriteFile(path, []byte(meshText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	x, code := solve([]string{"-m", path, "-o", "2", "-r", "0", "-vis", "-no-vis"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "Number of finite element unknowns:") || !strings.Contains(out, "Size of linear system:") {
+		t.Fatalf("stdout = %q", out)
+	}
+	m, err := mesh.ReadMeshFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	space, err := discretize.NewH1Space(m, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dofs := space.ElementDofs(0)
+	edges := space.Edges()
+	if len(dofs) != 9 || len(edges) != 4 {
+		t.Fatalf("dofs %v edges %v", dofs, edges)
+	}
+	// Basis order is vertices, then edge midpoints, then the interior node.
+	for i := 0; i < 8; i++ {
+		if math.Abs(x.At(dofs[i])) > 1e-8 {
+			t.Fatalf("boundary dof %d (slot %d) = %v, want 0", dofs[i], i, x.At(dofs[i]))
+		}
+	}
+	if x.At(dofs[8]) <= 1e-8 {
+		t.Fatalf("interior dof %d = %v, want positive", dofs[8], x.At(dofs[8]))
+	}
+	ess, err := essentialTrueDofs(space, []int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ess) != 8 {
+		t.Fatalf("essential dofs = %v, want 8 boundary dofs", ess)
+	}
+	for _, id := range ess {
+		if id == dofs[8] {
+			t.Fatalf("interior dof %d was marked essential", id)
+		}
 	}
 }
 

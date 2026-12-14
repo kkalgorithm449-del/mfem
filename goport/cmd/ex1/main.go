@@ -9,8 +9,8 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Command ex1 solves the Poisson problem from MFEM example 1 on order-1 H1
-// triangles and quadrilaterals.
+// Command ex1 solves the Poisson problem from MFEM example 1 with the H1
+// spaces in goport/fem/discretize.
 package main
 
 import (
@@ -19,8 +19,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"sort"
+	"strconv"
 
-	"mfem.org/goport/fem"
+	"mfem.org/goport/fem/discretize"
 	"mfem.org/goport/linalg"
 	"mfem.org/goport/mesh"
 )
@@ -43,81 +45,214 @@ func refinementLevels(ne, dim int) int {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	_, code := solve(args, stdout, stderr)
+	return code
+}
+
+func solve(args []string, stdout, stderr io.Writer) (*linalg.Vector, int) {
 	fs := flag.NewFlagSet("ex1", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	meshFile := fs.String("m", "", "Mesh file to use")
-	order := fs.Int("o", 1, "Finite element order (only 1 is supported)")
+	order := fs.Int("o", 1, "Finite element order (1 or 2)")
 	vis := fs.Bool("vis", false, "Enable visualization; a socket is not opened")
 	noVis := fs.Bool("no-vis", false, "Disable visualization")
+	var refineN int
+	refineSet := false
+	fs.Func("r", "exact number of uniform refinements (default: MFEM formula)", func(s string) error {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return fmt.Errorf("invalid refinement count %q", s)
+		}
+		if n < 0 {
+			return fmt.Errorf("refinement count %d is negative", n)
+		}
+		refineN = n
+		refineSet = true
+		return nil
+	})
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return nil, 2
 	}
 	// -vis and -no-vis match MFEM example 1. Visualization does not open a socket.
 	_, _ = vis, noVis
 
-	if *order != 1 {
-		fmt.Fprintf(stderr, "goport/cmd/ex1: order %d is not supported\n", *order)
-		return 1
-	}
 	if *meshFile == "" {
 		fmt.Fprintln(stderr, "goport/cmd/ex1: -m mesh file is required")
-		return 1
-	}
-	if !fem.Ready {
-		fmt.Fprintln(stderr, "goport/cmd/ex1: fem package is still a contract stub")
-		return 1
+		return nil, 1
 	}
 
 	m, err := mesh.ReadMeshFile(*meshFile)
 	if err != nil {
 		fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
-		return 1
+		return nil, 1
 	}
-	dim := m.Dimension()
-	levels := refinementLevels(m.NE(), dim)
+	levels := refinementLevels(m.NE(), m.Dimension())
+	if refineSet {
+		levels = refineN
+	}
 	for l := 0; l < levels; l++ {
 		if err := m.UniformRefinement(); err != nil {
 			fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
-			return 1
+			return nil, 1
 		}
 	}
 
-	fespace, err := fem.NewH1Space(m, *order)
+	fespace, err := discretize.NewH1Space(m, *order)
 	if err != nil {
 		fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
-		return 1
+		return nil, 1
 	}
 	fmt.Fprintf(stdout, "Number of finite element unknowns: %d\n", fespace.TrueVSize())
 
 	if !linalg.Ready {
 		fmt.Fprintln(stderr, "goport/cmd/ex1: linalg package is still a contract stub")
-		return 1
+		return nil, 1
 	}
 
 	essBdr := make([]int, m.MaxBdrAttribute())
-	m.MarkExternalBoundaries(essBdr)
-	ess := fespace.EssentialTrueDofs(essBdr)
+	if len(essBdr) > 0 {
+		m.MarkExternalBoundaries(essBdr)
+	}
+	ess, err := essentialTrueDofs(fespace, essBdr)
+	if err != nil {
+		fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
+		return nil, 1
+	}
 
-	b := fem.NewLinearForm(fespace)
-	b.AddDomainLF(1)
-	b.Assemble()
+	b := discretize.NewLinearForm(fespace)
+	b.AddDomainIntegrator(discretize.NewDomainLFIntegrator(discretize.ConstantCoefficient{Value: 1}))
+	if err := b.Assemble(); err != nil {
+		fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
+		return nil, 1
+	}
 
-	x := fem.NewGridFunction(fespace)
-	x.SetAll(0)
+	a := discretize.NewBilinearForm(fespace)
+	a.AddDiffusion(discretize.ConstantCoefficient{Value: 1})
+	if err := a.Assemble(); err != nil {
+		fmt.Fprintf(stderr, "goport/cmd/ex1: %v\n", err)
+		return nil, 1
+	}
 
-	a := fem.NewBilinearForm(fespace)
-	a.AddDiffusion(1)
-	a.Assemble()
-
-	A, X, B := a.FormLinearSystem(ess, x, b)
+	A := a.Matrix()
+	X := linalg.NewVector(fespace.TrueVSize())
+	B := b.Vector().Copy()
+	A.EliminateEssentialBC(ess, X, B)
 	fmt.Fprintf(stdout, "Size of linear system: %d\n", A.Height())
 
 	prec := linalg.NewGSSmoother(A)
 	_, converged := linalg.PCG(A, prec, B, X, 1, 200, 1e-12, 0)
 	if !converged {
 		fmt.Fprintln(stderr, "goport/cmd/ex1: PCG did not converge")
-		return 1
+		return nil, 1
 	}
-	a.RecoverFEMSolution(X, b, x)
-	return 0
+	return X, 0
+}
+
+// essentialTrueDofs returns sorted unique dofs constrained by essBdr.
+// A vertex on a marked boundary element is essential; its order-1 dof is the
+// vertex id. Order 2 also constrains the midpoint dof of each boundary edge.
+// Midpoint indices come from ElementDofs and Edges.
+func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, error) {
+	m := fs.Mesh()
+	nbe := len(m.BdrVerts)
+	if len(m.BdrAttr) < nbe {
+		nbe = len(m.BdrAttr)
+	}
+	if len(m.BdrGeom) < nbe {
+		nbe = len(m.BdrGeom)
+	}
+	verts := make(map[int]struct{})
+	bdrEdges := make(map[[2]int]struct{})
+	for i := 0; i < nbe; i++ {
+		a := m.BdrAttr[i]
+		if a-1 < 0 || a-1 >= len(essBdr) || essBdr[a-1] == 0 {
+			continue
+		}
+		for _, v := range m.BdrVerts[i] {
+			verts[v] = struct{}{}
+		}
+		for _, e := range boundaryEdges(m.BdrGeom[i], m.BdrVerts[i]) {
+			bdrEdges[e] = struct{}{}
+		}
+	}
+
+	seen := make(map[int]struct{}, len(verts))
+	nd := fs.TrueVSize()
+	for v := range verts {
+		if v < 0 || v >= nd {
+			return nil, fmt.Errorf("boundary vertex %d is outside %d dofs", v, nd)
+		}
+		seen[v] = struct{}{}
+	}
+	if fs.Order() >= 2 {
+		for pair, dof := range edgeMidpointDofs(fs) {
+			if _, ok := bdrEdges[pair]; !ok {
+				continue
+			}
+			if dof < 0 || dof >= nd {
+				return nil, fmt.Errorf("boundary edge dof %d is outside %d dofs", dof, nd)
+			}
+			seen[dof] = struct{}{}
+		}
+	}
+	ids := make([]int, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	return ids, nil
+}
+
+// boundaryEdges returns the edges of one boundary element, smaller vertex first.
+func boundaryEdges(g mesh.Geom, verts []int) [][2]int {
+	var loc [][2]int
+	switch g {
+	case mesh.Segment:
+		loc = [][2]int{{0, 1}}
+	case mesh.Triangle:
+		loc = [][2]int{{0, 1}, {1, 2}, {2, 0}}
+	case mesh.Square:
+		loc = [][2]int{{0, 1}, {1, 2}, {2, 3}, {3, 0}}
+	default:
+		return nil
+	}
+	out := make([][2]int, 0, len(loc))
+	for _, p := range loc {
+		if p[0] >= len(verts) || p[1] >= len(verts) {
+			continue
+		}
+		a, b := verts[p[0]], verts[p[1]]
+		if a > b {
+			a, b = b, a
+		}
+		out = append(out, [2]int{a, b})
+	}
+	return out
+}
+
+// edgeMidpointDofs maps each order-2 edge, smaller vertex first, to its dof.
+// Edges supplies the vertex pairs in dof order. ElementDofs supplies the dof
+// index on an element that contains that edge.
+func edgeMidpointDofs(fs *discretize.FiniteElementSpace) map[[2]int]int {
+	edges := fs.Edges()
+	if len(edges) == 0 {
+		return nil
+	}
+	m := fs.Mesh()
+	nv := m.NV()
+	out := make(map[[2]int]int, len(edges))
+	for elem := 0; elem < m.NE(); elem++ {
+		for _, dof := range fs.ElementDofs(elem) {
+			if dof < nv || dof >= nv+len(edges) {
+				continue
+			}
+			out[edges[dof-nv]] = dof
+		}
+	}
+	for i, e := range edges {
+		if _, ok := out[e]; !ok {
+			out[e] = nv + i
+		}
+	}
+	return out
 }
