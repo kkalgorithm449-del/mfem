@@ -28,7 +28,9 @@ func TestH1NodalInterpolation(t *testing.T) {
 		{mesh.Square, 1},
 		{mesh.Square, 2},
 		{mesh.Tetrahedron, 1},
+		{mesh.Tetrahedron, 2},
 		{mesh.Cube, 1},
+		{mesh.Cube, 2},
 	}
 	for _, tc := range cases {
 		fe, err := NewH1Element(tc.geom, tc.order)
@@ -125,7 +127,9 @@ func TestGradientsMatchFiniteDifference(t *testing.T) {
 		{mesh.Square, 1, [3]float64{0.3, 0.7, 0}},
 		{mesh.Square, 2, [3]float64{0.4, 0.2, 0}},
 		{mesh.Tetrahedron, 1, [3]float64{0.2, 0.15, 0.1}},
+		{mesh.Tetrahedron, 2, [3]float64{0.2, 0.15, 0.1}},
 		{mesh.Cube, 1, [3]float64{0.2, 0.3, 0.4}},
+		{mesh.Cube, 2, [3]float64{0.2, 0.3, 0.4}},
 	}
 	h := 1e-5
 	for _, tc := range cases {
@@ -173,11 +177,11 @@ func TestUnsupportedElements(t *testing.T) {
 	if _, err := NewH1Element(mesh.Triangle, 3); err == nil {
 		t.Fatal("order 3 triangle accepted")
 	}
-	if _, err := NewH1Element(mesh.Tetrahedron, 2); err == nil {
-		t.Fatal("order 2 tet accepted")
+	if _, err := NewH1Element(mesh.Tetrahedron, 3); err == nil {
+		t.Fatal("order 3 tet accepted")
 	}
-	if _, err := NewH1Element(mesh.Cube, 2); err == nil {
-		t.Fatal("order 2 cube accepted")
+	if _, err := NewH1Element(mesh.Cube, 3); err == nil {
+		t.Fatal("order 3 cube accepted")
 	}
 	if _, err := NewH1Element(mesh.Point, 1); err == nil {
 		t.Fatal("point accepted")

@@ -27,7 +27,9 @@ const (
 	kindQuad1
 	kindQuad2
 	kindTet1
+	kindTet2
 	kindHex1
+	kindHex2
 )
 
 // FiniteElement is a scalar H1 Lagrange element on a reference geometry.
@@ -46,8 +48,8 @@ type FiniteElement struct {
 }
 
 // NewH1Element builds a Lagrange element. Supported pairs are segment order 1,
-// triangle orders 1 and 2, square orders 1 and 2, tetrahedron order 1, and
-// cube order 1.
+// triangle orders 1 and 2, square orders 1 and 2, tetrahedron orders 1 and 2,
+// and cube orders 1 and 2.
 func NewH1Element(geom mesh.Geom, order int) (*FiniteElement, error) {
 	switch geom {
 	case mesh.Segment:
@@ -96,24 +98,42 @@ func NewH1Element(geom mesh.Geom, order int) (*FiniteElement, error) {
 			return nil, fmt.Errorf("discretize: H1 square order %d is not supported", order)
 		}
 	case mesh.Tetrahedron:
-		if order != 1 {
+		switch order {
+		case 1:
+			return &FiniteElement{
+				geom: geom, order: 1, dim: 3, ndof: 4, kind: kindTet1,
+				nodes: [][3]float64{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+			}, nil
+		case 2:
+			return &FiniteElement{
+				geom: geom, order: 2, dim: 3, ndof: 10, kind: kindTet2,
+				nodes: [][3]float64{
+					{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+					{0.5, 0, 0}, {0, 0.5, 0}, {0, 0, 0.5},
+					{0.5, 0.5, 0}, {0.5, 0, 0.5}, {0, 0.5, 0.5},
+				},
+			}, nil
+		default:
 			return nil, fmt.Errorf("discretize: H1 tetrahedron order %d is not supported", order)
 		}
-		return &FiniteElement{
-			geom: geom, order: 1, dim: 3, ndof: 4, kind: kindTet1,
-			nodes: [][3]float64{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
-		}, nil
 	case mesh.Cube:
-		if order != 1 {
+		switch order {
+		case 1:
+			return &FiniteElement{
+				geom: geom, order: 1, dim: 3, ndof: 8, tensor: true, kind: kindHex1,
+				nodes: [][3]float64{
+					{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+					{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1},
+				},
+			}, nil
+		case 2:
+			return &FiniteElement{
+				geom: geom, order: 2, dim: 3, ndof: 27, tensor: true, kind: kindHex2,
+				nodes: hex2NodeCoords(),
+			}, nil
+		default:
 			return nil, fmt.Errorf("discretize: H1 cube order %d is not supported", order)
 		}
-		return &FiniteElement{
-			geom: geom, order: 1, dim: 3, ndof: 8, tensor: true, kind: kindHex1,
-			nodes: [][3]float64{
-				{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
-				{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1},
-			},
-		}, nil
 	default:
 		return nil, fmt.Errorf("discretize: H1 %s is not supported", geomName(geom))
 	}
@@ -185,6 +205,8 @@ func (e *FiniteElement) evalShape(x, y, z float64, phi []float64) {
 		phi[1] = x
 		phi[2] = y
 		phi[3] = z
+	case kindTet2:
+		evalTet2Shape(x, y, z, phi)
 	case kindHex1:
 		ox, oy, oz := 1-x, 1-y, 1-z
 		phi[0] = ox * oy * oz
@@ -195,6 +217,8 @@ func (e *FiniteElement) evalShape(x, y, z float64, phi []float64) {
 		phi[5] = x * oy * z
 		phi[6] = x * y * z
 		phi[7] = ox * y * z
+	case kindHex2:
+		evalHex2Shape(x, y, z, phi)
 	default:
 		panic("discretize: unknown element kind")
 	}
@@ -239,8 +263,12 @@ func (e *FiniteElement) evalDShape(x, y, z float64, d []float64) {
 		d[3], d[4], d[5] = 1, 0, 0
 		d[6], d[7], d[8] = 0, 1, 0
 		d[9], d[10], d[11] = 0, 0, 1
+	case kindTet2:
+		evalTet2Grad(x, y, z, d)
 	case kindHex1:
 		evalHex1Grad(x, y, z, d)
+	case kindHex2:
+		evalHex2Grad(x, y, z, d)
 	default:
 		panic("discretize: unknown element kind")
 	}
@@ -311,4 +339,133 @@ func evalHex1Grad(x, y, z float64, d []float64) {
 	set(5, oy*z, -x*z, x*oy)
 	set(6, y*z, x*z, x*y)
 	set(7, -y*z, ox*z, ox*y)
+}
+
+// evalTet2Shape is Quadratic3DFiniteElement::CalcShape.
+func evalTet2Shape(x, y, z float64, phi []float64) {
+	l0 := 1 - x - y - z
+	l1, l2, l3 := x, y, z
+	phi[0] = l0 * (2*l0 - 1)
+	phi[1] = l1 * (2*l1 - 1)
+	phi[2] = l2 * (2*l2 - 1)
+	phi[3] = l3 * (2*l3 - 1)
+	phi[4] = 4 * l0 * l1
+	phi[5] = 4 * l0 * l2
+	phi[6] = 4 * l0 * l3
+	phi[7] = 4 * l1 * l2
+	phi[8] = 4 * l1 * l3
+	phi[9] = 4 * l2 * l3
+}
+
+// evalTet2Grad is Quadratic3DFiniteElement::CalcDShape.
+func evalTet2Grad(x, y, z float64, d []float64) {
+	l0 := 1 - x - y - z
+	set := func(i int, dx, dy, dz float64) {
+		d[3*i] = dx
+		d[3*i+1] = dy
+		d[3*i+2] = dz
+	}
+	v0 := 1 - 4*l0
+	set(0, v0, v0, v0)
+	set(1, -1+4*x, 0, 0)
+	set(2, 0, -1+4*y, 0)
+	set(3, 0, 0, -1+4*z)
+	set(4, 4*(l0-x), -4*x, -4*x)
+	set(5, -4*y, 4*(l0-y), -4*y)
+	set(6, -4*z, -4*z, 4*(l0-z))
+	set(7, 4*y, 4*x, 0)
+	set(8, 4*z, 0, 4*x)
+	set(9, 0, 4*z, 4*y)
+}
+
+// hex2NodeCoords is RefinedTriLinear3DFiniteElement node order: vertices,
+// Geometry::Constants cube edges, face midpoints, then the element center.
+func hex2NodeCoords() [][3]float64 {
+	return [][3]float64{
+		{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+		{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1},
+		{0.5, 0, 0}, {1, 0.5, 0}, {0.5, 1, 0}, {0, 0.5, 0},
+		{0.5, 0, 1}, {1, 0.5, 1}, {0.5, 1, 1}, {0, 0.5, 1},
+		{0, 0, 0.5}, {1, 0, 0.5}, {1, 1, 0.5}, {0, 1, 0.5},
+		{0.5, 0.5, 0}, {0.5, 0, 0.5}, {1, 0.5, 0.5}, {0.5, 1, 0.5}, {0, 0.5, 0.5},
+		{0.5, 0.5, 1},
+		{0.5, 0.5, 0.5},
+	}
+}
+
+var hex2LexToDof = buildHex2LexToDof()
+
+func buildHex2LexToDof() [27]int {
+	nodes := hex2NodeCoords()
+	var perm [27]int
+	for d, n := range nodes {
+		i := int(n[0]*2 + 0.5)
+		j := int(n[1]*2 + 0.5)
+		k := int(n[2]*2 + 0.5)
+		lex := k*9 + j*3 + i
+		perm[lex] = d
+	}
+	return perm
+}
+
+func lagrange1DQ2(t float64, i int) float64 {
+	switch i {
+	case 0:
+		return (t - 1) * (2*t - 1)
+	case 1:
+		return 4 * t * (1 - t)
+	case 2:
+		return t * (2*t - 1)
+	default:
+		panic("discretize: bad tensor index")
+	}
+}
+
+func dLagrange1DQ2(t float64, i int) float64 {
+	switch i {
+	case 0:
+		return 4*t - 3
+	case 1:
+		return 4 - 8*t
+	case 2:
+		return 4*t - 1
+	default:
+		panic("discretize: bad tensor index")
+	}
+}
+
+// evalHex2Shape is a tensor product of quadratic Lagrange nodes on {0, 1/2, 1}.
+func evalHex2Shape(x, y, z float64, phi []float64) {
+	var tensor [27]float64
+	for k := 0; k < 3; k++ {
+		lz := lagrange1DQ2(z, k)
+		for j := 0; j < 3; j++ {
+			ly := lagrange1DQ2(y, j)
+			for i := 0; i < 3; i++ {
+				lex := k*9 + j*3 + i
+				tensor[lex] = lagrange1DQ2(x, i) * ly * lz
+			}
+		}
+	}
+	for lex := 0; lex < 27; lex++ {
+		phi[hex2LexToDof[lex]] = tensor[lex]
+	}
+}
+
+func evalHex2Grad(x, y, z float64, d []float64) {
+	for lex := 0; lex < 27; lex++ {
+		k := lex / 9
+		j := (lex / 3) % 3
+		i := lex % 3
+		lx := lagrange1DQ2(x, i)
+		ly := lagrange1DQ2(y, j)
+		lz := lagrange1DQ2(z, k)
+		dlx := dLagrange1DQ2(x, i)
+		dly := dLagrange1DQ2(y, j)
+		dlz := dLagrange1DQ2(z, k)
+		dof := hex2LexToDof[lex]
+		d[3*dof] = dlx * ly * lz
+		d[3*dof+1] = lx * dly * lz
+		d[3*dof+2] = lx * ly * dlz
+	}
 }

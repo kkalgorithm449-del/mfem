@@ -91,6 +91,8 @@ func TestInlineTetAndHex(t *testing.T) {
 	if hex.Dimension() != 3 || hex.NE() != 64 || hex.NV() != 125 || hex.NBE() != 96 {
 		t.Fatalf("inline-hex dim=%d NE=%d NV=%d NBE=%d", hex.Dimension(), hex.NE(), hex.NV(), hex.NBE())
 	}
+	// GridSfcOrdering3D(4, 4, 4) starts at cell (0, 0, 0). Those eight
+	// indices are VTX for that cell on a 4x4x4 grid.
 	if hex.ElemGeom[0] != mesh.Cube || !reflect.DeepEqual(hex.ElemVerts[0], []int{0, 1, 6, 5, 25, 26, 31, 30}) {
 		t.Fatalf("first hex %s %v", hex.ElemGeom[0], hex.ElemVerts[0])
 	}
