@@ -18,9 +18,10 @@ import (
 )
 
 // readInline builds a Cartesian mesh from an "MFEM INLINE mesh v1.0" file.
-// Hex and quad elements are numbered lexicographically in x, then y, then z.
-// MFEM's reader reorders those elements with NCMesh::GridSfcOrdering*; the
-// vertex coordinates, the element shapes, and the counts match either way.
+// Quad and hex elements follow NCMesh::GridSfcOrdering2D and GridSfcOrdering3D
+// (mesh/ncmesh.cpp), the same order Mesh::ReadInlineMesh requests from Make2D
+// and Make3D. Vertex coordinates stay in the x-then-y-then-z loop. Triangles,
+// tetrahedra, wedges, and pyramids stay in lexicographic cell order.
 func readInline(text string) (*Mesh, error) {
 	lines := strings.Split(text, "\n")
 	seenHeader := false
@@ -157,15 +158,21 @@ func makeInline2D(nx, ny int, kind string, sx, sy float64) *Mesh {
 			m.Vertices = append(m.Vertices, [3]float64{cx, cy, 0})
 		}
 	}
+	// Mesh::Make2D vertex index for cell (i, j).
 	at := func(i, j int) int { return i + j*(nx+1) }
-	for j := 0; j < ny; j++ {
-		for i := 0; i < nx; i++ {
-			if kind == "tri" {
+	if kind == "tri" {
+		for j := 0; j < ny; j++ {
+			for i := 0; i < nx; i++ {
 				m.addElem(Triangle, 1, at(i, j), at(i+1, j+1), at(i, j+1))
 				m.addElem(Triangle, 1, at(i, j), at(i+1, j), at(i+1, j+1))
-			} else {
-				m.addElem(Square, 1, at(i, j), at(i+1, j), at(i+1, j+1), at(i, j+1))
 			}
+		}
+	} else {
+		sfc := gridSfcOrdering2D(nx, ny)
+		for k := 0; k < nx*ny; k++ {
+			i := sfc[2*k]
+			j := sfc[2*k+1]
+			m.addElem(Square, 1, at(i, j), at(i+1, j), at(i+1, j+1), at(i, j+1))
 		}
 	}
 	// bottom attr 1, top attr 3, left attr 4, right attr 2
@@ -205,29 +212,40 @@ func makeInline3D(nx, ny, nz int, kind string, sx, sy, sz float64) *Mesh {
 			}
 		}
 	}
+	// VTX from Mesh::Make3D: (x)+((y)+(z)*(ny+1))*(nx+1).
 	vtx := func(x, y, z int) int {
 		return x + (y+z*(ny+1))*(nx+1)
 	}
-	vtxP := func(x, y, z int) int {
-		return (nx+1)*(ny+1)*(nz+1) + x + (y+z*ny)*nx
-	}
-	for z := 0; z < nz; z++ {
-		for y := 0; y < ny; y++ {
-			for x := 0; x < nx; x++ {
-				ind := [9]int{
-					vtx(x, y, z), vtx(x+1, y, z), vtx(x+1, y+1, z), vtx(x, y+1, z),
-					vtx(x, y, z+1), vtx(x+1, y, z+1), vtx(x+1, y+1, z+1), vtx(x, y+1, z+1),
-				}
-				switch kind {
-				case "tet":
-					addHexAsTets(m, ind)
-				case "wedge":
-					addHexAsWedges(m, ind)
-				case "pyramid":
-					ind[8] = vtxP(x, y, z)
-					addHexAsPyramids(m, ind)
-				default:
-					m.addElem(Cube, 1, ind[0], ind[1], ind[2], ind[3], ind[4], ind[5], ind[6], ind[7])
+	if kind == "hex" {
+		sfc := gridSfcOrdering3D(nx, ny, nz)
+		for k := 0; k < nx*ny*nz; k++ {
+			x := sfc[3*k]
+			y := sfc[3*k+1]
+			z := sfc[3*k+2]
+			m.addElem(Cube, 1,
+				vtx(x, y, z), vtx(x+1, y, z), vtx(x+1, y+1, z), vtx(x, y+1, z),
+				vtx(x, y, z+1), vtx(x+1, y, z+1), vtx(x+1, y+1, z+1), vtx(x, y+1, z+1))
+		}
+	} else {
+		vtxP := func(x, y, z int) int {
+			return (nx+1)*(ny+1)*(nz+1) + x + (y+z*ny)*nx
+		}
+		for z := 0; z < nz; z++ {
+			for y := 0; y < ny; y++ {
+				for x := 0; x < nx; x++ {
+					ind := [9]int{
+						vtx(x, y, z), vtx(x+1, y, z), vtx(x+1, y+1, z), vtx(x, y+1, z),
+						vtx(x, y, z+1), vtx(x+1, y, z+1), vtx(x+1, y+1, z+1), vtx(x, y+1, z+1),
+					}
+					switch kind {
+					case "tet":
+						addHexAsTets(m, ind)
+					case "wedge":
+						addHexAsWedges(m, ind)
+					case "pyramid":
+						ind[8] = vtxP(x, y, z)
+						addHexAsPyramids(m, ind)
+					}
 				}
 			}
 		}
