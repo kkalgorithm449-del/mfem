@@ -14,6 +14,8 @@ package discretize
 // Features this package deliberately does not implement. Partial assembly,
 // TMOP, nonlinear forms, static condensation, and DG face terms belong to
 // goport/fem/algorithms. Discontinuous L2 spaces live in goport/fem/l2.
+// Lowest-order H(div) and H(curl) triangles live in goport/fem/mixed.
+// Order-1 boundary loads are AssembleBoundaryLoad in this package.
 // Nothing here panics with "not implemented"; callers get an error from
 // constructors that reject an unsupported order or geometry.
 const (
@@ -22,8 +24,6 @@ const (
 	UnimplementedNonlinearForms      = "nonlinear forms"
 	UnimplementedStaticCondensation  = "static condensation"
 	UnimplementedDGFace              = "DG face terms"
-	UnimplementedHDiv                = "H(div) elements"
-	UnimplementedHCurl               = "H(curl) elements"
 	UnimplementedNURBS               = "NURBS elements"
 	UnimplementedPyramid             = "pyramids"
 	UnimplementedPrism               = "prisms"
@@ -31,7 +31,7 @@ const (
 	UnimplementedH1OrderAbove2       = "H1 orders above 2"
 	UnimplementedSegmentOrder2       = "order-2 segments"
 	UnimplementedHighOrderGeometry   = "curved mesh nodes of order greater than 1"
-	UnimplementedBoundaryIntegrators = "boundary linear and bilinear integrators"
+	UnimplementedBoundaryBilinear    = "boundary bilinear integrators"
 	UnimplementedVectorCoefficients  = "vector and matrix coefficients"
 	UnimplementedTimeCoefficients    = "time-dependent coefficients"
 	UnimplementedTriangleOrderAbove4 = "triangle quadrature above order 4"
