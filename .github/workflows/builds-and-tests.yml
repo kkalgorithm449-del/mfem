@@ -176,9 +176,38 @@ jobs:
       - name: Xcode version setup (MacOS)
         if: matrix.os == 'macos-latest'
         run: |
-          XCODE_PATH="/Applications/Xcode_16.4.app"
-          echo "> sudo xcode-select -s ${XCODE_PATH}"
-          sudo xcode-select -s ${XCODE_PATH}
+          if [[ -d "/Applications/Xcode_16.4.app" ]]; then
+            XCODE_PATH="/Applications/Xcode_16.4.app"
+          else
+            XCODE_PATH="$(
+              shopt -s nullglob
+              best=""
+              best_key=""
+              for candidate in /Applications/Xcode_*.app; do
+                ver="${candidate#/Applications/Xcode_}"
+                ver="${ver%.app}"
+                key="$(printf '%s\n' "${ver}" | awk -F. '{
+                  for (i = 1; i <= 4; i++) {
+                    n = (i <= NF ? $i + 0 : 0)
+                    printf "%05d.", n
+                  }
+                  printf "\n"
+                }')"
+                if [[ -z "${best}" || "${key}" > "${best_key}" ]]; then
+                  best="${candidate}"
+                  best_key="${key}"
+                fi
+              done
+              printf '%s\n' "${best}"
+            )"
+          fi
+          if [[ -n "${XCODE_PATH}" && -d "${XCODE_PATH}" ]]; then
+            echo "Chosen Xcode: ${XCODE_PATH}"
+            echo "> sudo xcode-select -s ${XCODE_PATH}"
+            sudo xcode-select -s "${XCODE_PATH}"
+          else
+            echo "Chosen Xcode: $(xcode-select -p) (default developer directory)"
+          fi
           echo "> g++ -v"
           g++ -v
           echo "> clang++ -v"
@@ -190,12 +219,14 @@ jobs:
       - name: get MPI (Linux)
         if: matrix.mpi == 'par' && matrix.os == 'ubuntu-latest'
         run: |
+          sudo apt-get update
           sudo apt-get install openmpi-bin libopenmpi-dev
           export OMPI_MCA_rmaps_base_oversubscribe=1
 
       - name: get lcov (Linux)
         if: matrix.codecov == 'YES' && matrix.os == 'ubuntu-latest'
         run: |
+          sudo apt-get update
           sudo apt-get install lcov
 
       # Keep the following section in case we need it again in the future,

@@ -9,8 +9,10 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Command ex9 assembles the DG advection operator from MFEM example 9 on
-// triangles. The operator is not symmetric, so this command does not call PCG.
+// Command ex9 integrates the DG advection problem from MFEM example 9,
+// du/dt + β·∇u = 0, by forward Euler on triangles. The weak form is
+// M du/dt = K u. Each step solves the SPD mass system with CG. The advection
+// matrix is not symmetric, so this command does not call PCG on it.
 package main
 
 import (
@@ -20,6 +22,7 @@ import (
 	"os"
 
 	"mfem.org/goport/fem/l2"
+	"mfem.org/goport/linalg"
 	"mfem.org/goport/mesh"
 )
 
@@ -32,6 +35,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	meshFile := fs.String("m", "", "Mesh file to use")
 	order := fs.Int("o", 0, "Finite element order (0 or 1)")
+	dt := fs.Float64("dt", 0.01, "Time step for forward Euler")
+	tFinal := fs.Float64("t", 0.05, "Final time")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -54,14 +59,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "goport/cmd/ex9: %v\n", err)
 		return 1
 	}
+	fmt.Fprintf(stdout, "Number of finite element unknowns: %d\n", space.TrueVSize())
 
-	// M + K with velocity (1, 0) and inflow boundary value 0.
-	A, err := l2.AssembleMassPlusAdvection(space, l2.Velocity{X: 1, Y: 0})
+	// Constant initial state. Inflow boundary value stays 0. Velocity stays (1, 0).
+	u := linalg.NewVector(space.TrueVSize())
+	u.SetAll(1)
+	if err := l2.ForwardEuler(space, u, l2.Velocity{X: 1, Y: 0}, *dt, *tFinal); err != nil {
+		fmt.Fprintf(stderr, "goport/cmd/ex9: %v\n", err)
+		return 1
+	}
+	norm, err := l2.L2Norm(space, u)
 	if err != nil {
 		fmt.Fprintf(stderr, "goport/cmd/ex9: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Number of finite element unknowns: %d\n", space.TrueVSize())
-	fmt.Fprintf(stdout, "Matrix height: %d\n", A.Height())
+	fmt.Fprintf(stdout, "L2 norm of u: %.16g\n", norm)
 	return 0
 }

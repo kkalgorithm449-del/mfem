@@ -15,4 +15,6 @@
 // Example 9 solves du/dt + β·∇u = 0. The weak form is M du/dt = K u, with
 // inflow boundary value 0. K is the volume term -∫(β·∇u) v plus the upwind
 // numerical flux on interior faces and on inflow boundary faces.
+// ForwardEuler integrates that ODE with forward Euler. Each step solves the
+// mass system with CG. The advection matrix is not symmetric and is not solved.
 package l2

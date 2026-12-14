@@ -14,9 +14,11 @@ package main
 import (
 	"bytes"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -34,8 +36,9 @@ func TestCenterQuadOrder0(t *testing.T) {
 	if !strings.Contains(got, "Number of finite element unknowns: 4\n") {
 		t.Fatalf("stdout = %q", got)
 	}
-	if !strings.Contains(got, "Matrix height: 4\n") {
-		t.Fatalf("stdout = %q", got)
+	norm := l2NormFromOutput(t, got)
+	if math.IsNaN(norm) || math.IsInf(norm, 0) || norm <= 0 || norm >= 1 {
+		t.Fatalf("L2 norm = %v, want a finite value in (0, 1); stdout = %q", norm, got)
 	}
 }
 
@@ -46,9 +49,43 @@ func TestCenterQuadOrder1(t *testing.T) {
 		t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
 	}
 	got := stdout.String()
-	if !strings.Contains(got, "Number of finite element unknowns: 12\n") || !strings.Contains(got, "Matrix height: 12\n") {
+	if !strings.Contains(got, "Number of finite element unknowns: 12\n") {
 		t.Fatalf("stdout = %q", got)
 	}
+	norm := l2NormFromOutput(t, got)
+	if math.IsNaN(norm) || math.IsInf(norm, 0) || norm <= 0 {
+		t.Fatalf("L2 norm = %v, stdout = %q", norm, got)
+	}
+}
+
+func TestZeroTimeStep(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-m", testdata("center-quad.mesh"), "-o", "0", "-dt", "0", "-t", "0.05"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit %d\nstderr: %s", code, stderr.String())
+	}
+	norm := l2NormFromOutput(t, stdout.String())
+	// u = 1 on the unit square, and a zero step does not change it.
+	if math.Abs(norm-1) > 1e-12 {
+		t.Fatalf("L2 norm = %v, want 1", norm)
+	}
+}
+
+func l2NormFromOutput(t *testing.T, out string) float64 {
+	t.Helper()
+	const prefix = "L2 norm of u: "
+	unk := strings.Index(out, "Number of finite element unknowns:")
+	lineAt := strings.Index(out, prefix)
+	if unk < 0 || lineAt < unk {
+		t.Fatalf("stdout = %q", out)
+	}
+	rest := out[lineAt+len(prefix):]
+	line, _, _ := strings.Cut(rest, "\n")
+	v, err := strconv.ParseFloat(line, 64)
+	if err != nil {
+		t.Fatalf("parse %q: %v", line, err)
+	}
+	return v
 }
 
 func TestOrderRejected(t *testing.T) {

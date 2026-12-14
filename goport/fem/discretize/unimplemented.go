@@ -13,15 +13,15 @@ package discretize
 
 // Features this package deliberately does not implement. Partial assembly,
 // TMOP, nonlinear forms, static condensation, and DG face terms belong to
-// goport/fem/algorithms. Nothing here panics with "not implemented"; callers
-// get an error from constructors that reject an unsupported order or geometry.
+// goport/fem/algorithms. Discontinuous L2 spaces live in goport/fem/l2.
+// Nothing here panics with "not implemented"; callers get an error from
+// constructors that reject an unsupported order or geometry.
 const (
 	UnimplementedPartialAssembly     = "partial assembly"
 	UnimplementedTMOP                = "TMOP"
 	UnimplementedNonlinearForms      = "nonlinear forms"
 	UnimplementedStaticCondensation  = "static condensation"
 	UnimplementedDGFace              = "DG face terms"
-	UnimplementedL2                  = "L2 elements"
 	UnimplementedHDiv                = "H(div) elements"
 	UnimplementedHCurl               = "H(curl) elements"
 	UnimplementedNURBS               = "NURBS elements"

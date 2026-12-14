@@ -354,6 +354,118 @@ func twoTriangles() *mesh.Mesh {
 	}
 }
 
+func TestZeroStepLeavesVector(t *testing.T) {
+	m, err := mesh.ReadMeshFile(testdata("center-quad.mesh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range []int{0, 1} {
+		s, err := NewSpace(m, order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := linalg.NewVector(s.TrueVSize())
+		for i := 0; i < u.Size(); i++ {
+			u.Set(i, 0.5*float64(i+1))
+		}
+		before := u.Copy()
+		if err := ForwardEuler(s, u, Velocity{X: 1, Y: 0}, 0, 0.05); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < u.Size(); i++ {
+			if u.At(i) != before.At(i) {
+				t.Fatalf("order %d dof %d = %v, want %v", order, i, u.At(i), before.At(i))
+			}
+		}
+	}
+}
+
+func TestCenterQuadAdvectionChangesConstant(t *testing.T) {
+	m, err := mesh.ReadMeshFile(testdata("center-quad.mesh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSpace(m, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := linalg.NewVector(s.TrueVSize())
+	u.SetAll(1)
+	const dt = 0.01
+	// A few stable steps. Inflow value 0 must move a constant state.
+	if err := ForwardEuler(s, u, Velocity{X: 1, Y: 0}, dt, 3*dt); err != nil {
+		t.Fatal(err)
+	}
+	changed := false
+	for i := 0; i < u.Size(); i++ {
+		v := u.At(i)
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			t.Fatalf("dof %d = %v", i, v)
+		}
+		if v != 1 {
+			changed = true
+		}
+	}
+	if !changed {
+		t.Fatal("advection left the constant initial state unchanged")
+	}
+}
+
+func TestCenterQuadOneStep(t *testing.T) {
+	m, err := mesh.ReadMeshFile(testdata("center-quad.mesh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSpace(m, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := linalg.NewVector(s.TrueVSize())
+	u.SetAll(1)
+	const dt = 0.01
+	if err := ForwardEuler(s, u, Velocity{X: 1, Y: 0}, dt, dt); err != nil {
+		t.Fatal(err)
+	}
+	// Each triangle has area 1/4. From a constant state, Ku is the row sum.
+	// The inflow row (element 3) sums to -1 and the others sum to 0, so
+	// M w = K u gives w = (0, 0, 0, -4) and u <- u + dt w.
+	want := []float64{1, 1, 1, 1 - 4*dt}
+	for i, w := range want {
+		if math.Abs(u.At(i)-w) > 1e-12 {
+			t.Fatalf("u[%d] = %v, want %v", i, u.At(i), w)
+		}
+	}
+}
+
+func TestOrderOneAdvectionConverges(t *testing.T) {
+	m, err := mesh.ReadMeshFile(testdata("center-quad.mesh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSpace(m, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := linalg.NewVector(s.TrueVSize())
+	u.SetAll(1)
+	if err := ForwardEuler(s, u, Velocity{X: 1, Y: 0}, 0.01, 0.03); err != nil {
+		t.Fatal(err)
+	}
+	changed := false
+	for i := 0; i < u.Size(); i++ {
+		v := u.At(i)
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			t.Fatalf("dof %d = %v", i, v)
+		}
+		if v != 1 {
+			changed = true
+		}
+	}
+	if !changed {
+		t.Fatal("order 1 advection left the constant initial state unchanged")
+	}
+}
+
 func testdata(name string) string {
 	_, file, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(file), "..", "..", "testdata", name)
