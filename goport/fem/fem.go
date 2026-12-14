@@ -9,42 +9,93 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Package fem assembles order-1 H1 Poisson forms. Signatures are fixed by
-// docs/ARCHITECTURE.md.
+// Package fem assembles order-1 H1 Poisson forms on triangles and squares.
+// Signatures are fixed by docs/ARCHITECTURE.md.
 package fem
 
 import (
 	"fmt"
+	"sort"
 
 	"mfem.org/goport/linalg"
 	"mfem.org/goport/mesh"
 )
 
 // Ready is true once this package implements the contract.
-var Ready bool
+var Ready = true
 
-// FiniteElementSpace is a scalar H1 space on a mesh.
+// FiniteElementSpace is a scalar continuous H1 space. Dof i is mesh vertex i.
 type FiniteElementSpace struct {
 	mesh *mesh.Mesh
 }
 
+// NewH1Space builds an order-1 Lagrange space. order must be 1, the mesh
+// dimension must be 2, and every element must be a triangle or a square.
 func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
-	if err := stubErr("NewH1Space"); err != nil {
-		return nil, err
+	if m == nil {
+		return nil, fmt.Errorf("fem: mesh is nil")
+	}
+	if order != 1 {
+		return nil, fmt.Errorf("fem: H1 order %d is not supported", order)
+	}
+	if m.Dimension() != 2 {
+		return nil, fmt.Errorf("fem: mesh dimension %d is not supported", m.Dimension())
+	}
+	if len(m.ElemGeom) != len(m.ElemVerts) {
+		return nil, fmt.Errorf("fem: %d element geometries for %d elements", len(m.ElemGeom), len(m.ElemVerts))
+	}
+	for i, g := range m.ElemGeom {
+		n := len(m.ElemVerts[i])
+		switch g {
+		case mesh.Triangle:
+			if n != 3 {
+				return nil, fmt.Errorf("fem: triangle %d has %d vertices", i, n)
+			}
+		case mesh.Square:
+			if n != 4 {
+				return nil, fmt.Errorf("fem: square %d has %d vertices", i, n)
+			}
+		default:
+			return nil, fmt.Errorf("fem: element %d has geometry %d; only triangles and squares are supported", i, int(g))
+		}
+		for _, v := range m.ElemVerts[i] {
+			if v < 0 || v >= m.NV() {
+				return nil, fmt.Errorf("fem: element %d references vertex %d", i, v)
+			}
+		}
 	}
 	return &FiniteElementSpace{mesh: m}, nil
 }
 
 func (fs *FiniteElementSpace) Mesh() *mesh.Mesh { return fs.mesh }
 
-func (fs *FiniteElementSpace) TrueVSize() int {
-	stub("TrueVSize")
-	return 0
-}
+// TrueVSize is the number of vertices. Dof i is vertex i.
+func (fs *FiniteElementSpace) TrueVSize() int { return fs.mesh.NV() }
 
+// EssentialTrueDofs returns sorted unique vertex dofs that lie on a boundary
+// element whose attribute a satisfies a-1 < len(essBdr) && essBdr[a-1] != 0.
 func (fs *FiniteElementSpace) EssentialTrueDofs(essBdr []int) []int {
-	stub("EssentialTrueDofs")
-	return nil
+	seen := make(map[int]struct{})
+	m := fs.mesh
+	nbe := len(m.BdrVerts)
+	if len(m.BdrAttr) < nbe {
+		nbe = len(m.BdrAttr)
+	}
+	for i := 0; i < nbe; i++ {
+		a := m.BdrAttr[i]
+		if a-1 < 0 || a-1 >= len(essBdr) || essBdr[a-1] == 0 {
+			continue
+		}
+		for _, v := range m.BdrVerts[i] {
+			seen[v] = struct{}{}
+		}
+	}
+	ids := make([]int, 0, len(seen))
+	for v := range seen {
+		ids = append(ids, v)
+	}
+	sort.Ints(ids)
+	return ids
 }
 
 // GridFunction stores nodal values for a space.
@@ -54,67 +105,135 @@ type GridFunction struct {
 }
 
 func NewGridFunction(fs *FiniteElementSpace) *GridFunction {
-	stub("NewGridFunction")
-	return &GridFunction{space: fs}
+	return &GridFunction{
+		space: fs,
+		V:     linalg.NewVector(fs.TrueVSize()),
+	}
 }
 
-func (g *GridFunction) SetAll(v float64) { stub("GridFunction.SetAll") }
+func (g *GridFunction) SetAll(v float64) { g.V.SetAll(v) }
 
 func (g *GridFunction) Space() *FiniteElementSpace { return g.space }
 
-// LinearForm is a load vector.
-type LinearForm struct{}
+// LinearForm is a load vector on a finite element space.
+type LinearForm struct {
+	space     *FiniteElementSpace
+	v         *linalg.Vector
+	coefs     []float64
+	assembled bool
+}
 
 func NewLinearForm(fs *FiniteElementSpace) *LinearForm {
-	stub("NewLinearForm")
-	return &LinearForm{}
+	return &LinearForm{
+		space: fs,
+		v:     linalg.NewVector(fs.TrueVSize()),
+	}
 }
 
-func (lf *LinearForm) AddDomainLF(coef float64) { stub("AddDomainLF") }
-
-func (lf *LinearForm) Assemble() { stub("LinearForm.Assemble") }
-
-func (lf *LinearForm) Vector() *linalg.Vector {
-	stub("LinearForm.Vector")
-	return nil
+// AddDomainLF adds a constant-coefficient domain source.
+func (lf *LinearForm) AddDomainLF(coef float64) {
+	lf.coefs = append(lf.coefs, coef)
+	lf.assembled = false
 }
 
-// BilinearForm is a stiffness matrix.
-type BilinearForm struct{}
+// Assemble rebuilds the load vector from the domain integrators.
+func (lf *LinearForm) Assemble() {
+	lf.v.SetAll(0)
+	coef := 0.0
+	for _, c := range lf.coefs {
+		coef += c
+	}
+	if coef != 0 {
+		m := lf.space.mesh
+		dim := m.Dimension()
+		for e, ids := range m.ElemVerts {
+			local := elementLoad(dim, m.ElemGeom[e], elementVertices(m, ids), coef, e)
+			// Scatter into the linear form at the element vertex dofs.
+			for a, id := range ids {
+				lf.v.Set(id, lf.v.At(id)+local[a])
+			}
+		}
+	}
+	lf.assembled = true
+}
+
+func (lf *LinearForm) Vector() *linalg.Vector { return lf.v }
+
+// BilinearForm is a stiffness matrix on a finite element space.
+type BilinearForm struct {
+	space     *FiniteElementSpace
+	diffusion []float64
+	mat       *linalg.SparseMatrix
+	assembled bool
+}
 
 func NewBilinearForm(fs *FiniteElementSpace) *BilinearForm {
-	stub("NewBilinearForm")
-	return &BilinearForm{}
+	return &BilinearForm{space: fs}
 }
 
-func (bf *BilinearForm) AddDiffusion(coef float64) { stub("AddDiffusion") }
-
-func (bf *BilinearForm) Assemble() { stub("BilinearForm.Assemble") }
-
-func (bf *BilinearForm) Matrix() *linalg.SparseMatrix {
-	stub("Matrix")
-	return nil
+// AddDiffusion adds a constant-coefficient diffusion integrator.
+func (bf *BilinearForm) AddDiffusion(coef float64) {
+	bf.diffusion = append(bf.diffusion, coef)
+	if bf.assembled {
+		// The next Assemble builds a new matrix instead of adding twice.
+		bf.mat = nil
+		bf.assembled = false
+	}
 }
 
-func (bf *BilinearForm) FormLinearSystem(ess []int, x *GridFunction, b *LinearForm) (*linalg.SparseMatrix, *linalg.Vector, *linalg.Vector) {
-	stub("FormLinearSystem")
-	return nil, nil, nil
-}
-
-func (bf *BilinearForm) RecoverFEMSolution(X *linalg.Vector, b *LinearForm, x *GridFunction) {
-	stub("RecoverFEMSolution")
-}
-
-func stub(name string) {
-	if Ready {
+// Assemble builds the sparse matrix and scatters each element matrix with
+// AddSubMatrix, using the element vertex ids as the row and column dofs.
+func (bf *BilinearForm) Assemble() {
+	if bf.assembled {
 		return
 	}
-	panic(fmt.Sprintf("goport/fem: %s is still a contract stub", name))
+	mat := bf.Matrix()
+	coef := 0.0
+	for _, c := range bf.diffusion {
+		coef += c
+	}
+	if coef != 0 {
+		m := bf.space.mesh
+		dim := m.Dimension()
+		for e, ids := range m.ElemVerts {
+			el := elementDiffusion(dim, m.ElemGeom[e], elementVertices(m, ids), coef, e)
+			mat.AddSubMatrix(ids, ids, el)
+		}
+	}
+	bf.assembled = true
 }
 
-func stubErr(name string) error {
-	if Ready {
-		return nil
+// Matrix returns the sparse matrix used for assembly.
+func (bf *BilinearForm) Matrix() *linalg.SparseMatrix {
+	if bf.mat == nil {
+		n := bf.space.TrueVSize()
+		bf.mat = linalg.NewSparseMatrix(n, n)
 	}
-	return fmt.Errorf("goport/fem: %s is still a contract stub", name)
+	return bf.mat
+}
+
+// FormLinearSystem assembles if needed, copies x and b, finalizes the matrix,
+// eliminates ess with a unit diagonal, and returns that matrix and the copies.
+// x on entry holds the essential values.
+func (bf *BilinearForm) FormLinearSystem(ess []int, x *GridFunction, b *LinearForm) (A *linalg.SparseMatrix, X, B *linalg.Vector) {
+	if !bf.assembled {
+		bf.Assemble()
+	}
+	if !b.assembled {
+		b.Assemble()
+	}
+	X = x.V.Copy()
+	B = b.Vector().Copy()
+	A = bf.Matrix()
+	A.Finalize()
+	A.EliminateEssentialBC(ess, X, B)
+	return A, X, B
+}
+
+// RecoverFEMSolution copies the eliminated solution X into the grid function.
+func (bf *BilinearForm) RecoverFEMSolution(X *linalg.Vector, b *LinearForm, x *GridFunction) {
+	if x.V.Size() != X.Size() {
+		panic(fmt.Sprintf("fem: recovered solution has size %d, grid function has size %d", X.Size(), x.V.Size()))
+	}
+	copy(x.V.Data, X.Data)
 }
