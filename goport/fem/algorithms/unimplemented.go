@@ -67,8 +67,8 @@ const (
 
 // Unimplemented lists the skipped C++ filenames. Metric 001, the Schur
 // complement, the scalar Newton update, the centroid L2 norm, order-1 H1
-// prolongation, and the triangle diffusion matvec are implemented and are
-// not in this list.
+// prolongation, the triangle diffusion matvec, and partial assembly of that
+// operator on a triangle mesh are implemented and are not in this list.
 var Unimplemented = []string{
 	SkipNonlinearForm,
 	SkipNonlinearFormHeader,

@@ -20,6 +20,7 @@
 //   - order-1 H1 prolongation onto one uniform triangle refinement
 //   - TMOP metric 001 (fem/tmop/metrics/001.cpp)
 //   - matrix-free order-1 triangle diffusion, checked against the element matrix
+//   - partial assembly of that diffusion operator on a whole triangle mesh
 //
 // C++ files that are not executed are string constants in unimplemented.go.
 // Those solvers are absent. They do not return a zero vector or a success flag.
