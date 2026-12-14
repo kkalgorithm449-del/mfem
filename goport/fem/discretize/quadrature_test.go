@@ -198,8 +198,23 @@ func TestTriangleOrder4Rule(t *testing.T) {
 	// ∫ x^4 = 4! / 6! = 1/30. ∫ x^2 y^2 = 2! 2! / 6! = 1/180.
 	near(t, ir.Integrate(func(x, y, z float64) float64 { return x * x * x * x }), 1.0/30.0, 1e-12, "x^4")
 	near(t, ir.Integrate(func(x, y, z float64) float64 { return x * x * y * y }), 1.0/180.0, 1e-12, "x^2 y^2")
-	if _, err := IntegrationRuleFor(mesh.Triangle, 5); err == nil {
-		t.Fatal("order 5 accepted")
+	if _, err := IntegrationRuleFor(mesh.Triangle, 7); err == nil {
+		t.Fatal("order 7 accepted")
+	}
+}
+
+func TestTriangleOrder6Rule(t *testing.T) {
+	for _, order := range []int{5, 6} {
+		ir, err := IntegrationRuleFor(mesh.Triangle, order)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ir.Points) != 12 || ir.Order != 6 {
+			t.Fatalf("order %d rule order %d n %d", order, ir.Order, len(ir.Points))
+		}
+		near(t, ir.Integrate(func(x, y, z float64) float64 { return 1 }), 0.5, 1e-14, "area")
+		// ∫ x^6 = 6! / 8! = 1/56.
+		near(t, ir.Integrate(func(x, y, z float64) float64 { return x * x * x * x * x * x }), 1.0/56.0, 1e-12, "x^6")
 	}
 }
 

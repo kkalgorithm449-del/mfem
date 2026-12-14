@@ -23,8 +23,10 @@ func TestH1NodalInterpolation(t *testing.T) {
 		order int
 	}{
 		{mesh.Segment, 1},
+		{mesh.Segment, 2},
 		{mesh.Triangle, 1},
 		{mesh.Triangle, 2},
+		{mesh.Triangle, 3},
 		{mesh.Square, 1},
 		{mesh.Square, 2},
 		{mesh.Tetrahedron, 1},
@@ -43,7 +45,18 @@ func TestH1NodalInterpolation(t *testing.T) {
 		if tc.geom == mesh.Triangle && tc.order == 2 && fe.NDof() != 6 {
 			t.Fatalf("order-2 triangle dofs %d", fe.NDof())
 		}
+		if tc.geom == mesh.Triangle && tc.order == 3 && fe.NDof() != 10 {
+			t.Fatalf("order-3 triangle dofs %d", fe.NDof())
+		}
+		if tc.geom == mesh.Segment && tc.order == 2 && fe.NDof() != 3 {
+			t.Fatalf("order-2 segment dofs %d", fe.NDof())
+		}
 		nodes := fe.Nodes()
+		if tc.geom == mesh.Segment && tc.order == 2 {
+			if nodes[0][0] != 0 || nodes[1][0] != 1 || nodes[2][0] != 0.5 {
+				t.Fatalf("order-2 segment nodes %v", nodes)
+			}
+		}
 		for i, n := range nodes {
 			phi := fe.CalcShape(n[0], n[1], n[2])
 			sum := 0.0
@@ -122,8 +135,10 @@ func TestGradientsMatchFiniteDifference(t *testing.T) {
 		p     [3]float64
 	}{
 		{mesh.Segment, 1, [3]float64{0.3, 0, 0}},
+		{mesh.Segment, 2, [3]float64{0.3, 0, 0}},
 		{mesh.Triangle, 1, [3]float64{0.2, 0.3, 0}},
 		{mesh.Triangle, 2, [3]float64{0.2, 0.25, 0}},
+		{mesh.Triangle, 3, [3]float64{0.2, 0.25, 0}},
 		{mesh.Square, 1, [3]float64{0.3, 0.7, 0}},
 		{mesh.Square, 2, [3]float64{0.4, 0.2, 0}},
 		{mesh.Tetrahedron, 1, [3]float64{0.2, 0.15, 0.1}},
@@ -174,8 +189,14 @@ func TestGradientsMatchFiniteDifference(t *testing.T) {
 }
 
 func TestUnsupportedElements(t *testing.T) {
-	if _, err := NewH1Element(mesh.Triangle, 3); err == nil {
-		t.Fatal("order 3 triangle accepted")
+	if _, err := NewH1Element(mesh.Triangle, 4); err == nil {
+		t.Fatal("order 4 triangle accepted")
+	}
+	if _, err := NewH1Element(mesh.Segment, 3); err == nil {
+		t.Fatal("order 3 segment accepted")
+	}
+	if _, err := NewH1Element(mesh.Square, 3); err == nil {
+		t.Fatal("order 3 square accepted")
 	}
 	if _, err := NewH1Element(mesh.Tetrahedron, 3); err == nil {
 		t.Fatal("order 3 tet accepted")

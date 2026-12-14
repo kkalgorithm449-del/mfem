@@ -161,11 +161,14 @@ func (m *Mesh) validateRefinement() error {
 //	(b, f2, e10, f3, f5, e5, v6, e6)
 //	(f4, b, f3, e11, e7, f5, e6, v7)
 //
-// A wedge or a pyramid returns an error that names the geometry. The mesh
-// is left unchanged.
+// A wedge or a pyramid returns an error that names the geometry. NURBS
+// refinement returns an error. The mesh is left unchanged.
 func (m *Mesh) UniformRefinement() error {
 	if m == nil {
 		return errors.New("mesh: nil mesh")
+	}
+	if m.nurbs {
+		return errors.New("mesh: NURBS refinement is not supported")
 	}
 	if err := m.validateRefinement(); err != nil {
 		return fmt.Errorf("mesh: %w", err)

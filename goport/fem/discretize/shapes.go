@@ -30,13 +30,16 @@ const (
 	kindTet2
 	kindHex1
 	kindHex2
+	kindSeg2
+	kindTri3
 )
 
 // FiniteElement is a scalar H1 Lagrange element on a reference geometry.
 // Triangle and tetrahedron bases are Pk. Square and cube bases are Qk.
 // Segment bases are Pk. Node order matches the fixed-order elements:
-// vertices, then edge midpoints in Geometry::Constants edge order, then the
-// interior node of a biquadratic square.
+// vertices, then edge nodes in Geometry::Constants edge order, then face
+// nodes, then the interior node. Order-2 edges contribute one midpoint.
+// Order-3 triangle edges contribute two nodes, then one bubble.
 type FiniteElement struct {
 	geom   mesh.Geom
 	order  int
@@ -47,19 +50,26 @@ type FiniteElement struct {
 	nodes  [][3]float64
 }
 
-// NewH1Element builds a Lagrange element. Supported pairs are segment order 1,
-// triangle orders 1 and 2, square orders 1 and 2, tetrahedron orders 1 and 2,
-// and cube orders 1 and 2.
+// NewH1Element builds a Lagrange element. Supported pairs are segment orders
+// 1 and 2, triangle orders 1, 2, and 3, square orders 1 and 2, tetrahedron
+// orders 1 and 2, and cube orders 1 and 2.
 func NewH1Element(geom mesh.Geom, order int) (*FiniteElement, error) {
 	switch geom {
 	case mesh.Segment:
-		if order != 1 {
-			return nil, fmt.Errorf("discretize: H1 %s order %d is not supported", geomName(geom), order)
+		switch order {
+		case 1:
+			return &FiniteElement{
+				geom: geom, order: 1, dim: 1, ndof: 2, kind: kindSeg1,
+				nodes: [][3]float64{{0, 0, 0}, {1, 0, 0}},
+			}, nil
+		case 2:
+			return &FiniteElement{
+				geom: geom, order: 2, dim: 1, ndof: 3, kind: kindSeg2,
+				nodes: [][3]float64{{0, 0, 0}, {1, 0, 0}, {0.5, 0, 0}},
+			}, nil
+		default:
+			return nil, fmt.Errorf("discretize: H1 segment order %d is not supported", order)
 		}
-		return &FiniteElement{
-			geom: geom, order: 1, dim: 1, ndof: 2, kind: kindSeg1,
-			nodes: [][3]float64{{0, 0, 0}, {1, 0, 0}},
-		}, nil
 	case mesh.Triangle:
 		switch order {
 		case 1:
@@ -73,6 +83,17 @@ func NewH1Element(geom mesh.Geom, order int) (*FiniteElement, error) {
 				nodes: [][3]float64{
 					{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
 					{0.5, 0, 0}, {0.5, 0.5, 0}, {0, 0.5, 0},
+				},
+			}, nil
+		case 3:
+			return &FiniteElement{
+				geom: geom, order: 3, dim: 2, ndof: 10, kind: kindTri3,
+				nodes: [][3]float64{
+					{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
+					{1.0 / 3.0, 0, 0}, {2.0 / 3.0, 0, 0},
+					{2.0 / 3.0, 1.0 / 3.0, 0}, {1.0 / 3.0, 2.0 / 3.0, 0},
+					{0, 2.0 / 3.0, 0}, {0, 1.0 / 3.0, 0},
+					{1.0 / 3.0, 1.0 / 3.0, 0},
 				},
 			}, nil
 		default:
@@ -179,6 +200,8 @@ func (e *FiniteElement) evalShape(x, y, z float64, phi []float64) {
 	case kindSeg1:
 		phi[0] = 1 - x
 		phi[1] = x
+	case kindSeg2:
+		evalSeg2Shape(x, phi)
 	case kindTri1:
 		phi[0] = 1 - x - y
 		phi[1] = x
@@ -193,6 +216,8 @@ func (e *FiniteElement) evalShape(x, y, z float64, phi []float64) {
 		phi[3] = 4 * l1 * l2
 		phi[4] = 4 * l2 * l3
 		phi[5] = 4 * l3 * l1
+	case kindTri3:
+		evalTri3Shape(x, y, phi)
 	case kindQuad1:
 		phi[0] = (1 - x) * (1 - y)
 		phi[1] = x * (1 - y)
@@ -229,6 +254,8 @@ func (e *FiniteElement) evalDShape(x, y, z float64, d []float64) {
 	case kindSeg1:
 		d[0] = -1
 		d[1] = 1
+	case kindSeg2:
+		evalSeg2Grad(x, d)
 	case kindTri1:
 		d[0], d[1] = -1, -1
 		d[2], d[3] = 1, 0
@@ -247,6 +274,8 @@ func (e *FiniteElement) evalDShape(x, y, z float64, d []float64) {
 		d[9] = 4 * x
 		d[10] = -4 * y
 		d[11] = -4 * (x + 2*y - 1)
+	case kindTri3:
+		evalTri3Grad(x, y, d)
 	case kindQuad1:
 		d[0] = -(1 - y)
 		d[1] = -(1 - x)
@@ -272,6 +301,59 @@ func (e *FiniteElement) evalDShape(x, y, z float64, d []float64) {
 	default:
 		panic("discretize: unknown element kind")
 	}
+}
+
+// evalSeg2Shape is Quad1DFiniteElement::CalcShape.
+func evalSeg2Shape(x float64, phi []float64) {
+	l1 := 1 - x
+	l2 := x
+	l3 := 2*x - 1
+	phi[0] = l1 * (-l3)
+	phi[1] = l2 * l3
+	phi[2] = 4 * l1 * l2
+}
+
+// evalSeg2Grad is Quad1DFiniteElement::CalcDShape.
+func evalSeg2Grad(x float64, d []float64) {
+	d[0] = 4*x - 3
+	d[1] = 4*x - 1
+	d[2] = 4 - 8*x
+}
+
+// evalTri3Shape is Cubic2DFiniteElement::CalcShape.
+func evalTri3Shape(x, y float64, phi []float64) {
+	l1 := -1 + x + y
+	lx := -1 + 3*x
+	ly := -1 + 3*y
+	phi[0] = -0.5 * l1 * (3*l1 + 1) * (3*l1 + 2)
+	phi[1] = 0.5 * x * (lx - 1) * lx
+	phi[2] = 0.5 * y * (-1 + ly) * ly
+	phi[3] = 4.5 * x * l1 * (3*l1 + 1)
+	phi[4] = -4.5 * x * lx * l1
+	phi[5] = 4.5 * x * lx * y
+	phi[6] = 4.5 * x * y * ly
+	phi[7] = -4.5 * y * l1 * ly
+	phi[8] = 4.5 * y * l1 * (1 + 3*l1)
+	phi[9] = -27 * x * y * l1
+}
+
+// evalTri3Grad is Cubic2DFiniteElement::CalcDShape.
+func evalTri3Grad(x, y float64, d []float64) {
+	set := func(i int, dx, dy float64) {
+		d[2*i] = dx
+		d[2*i+1] = dy
+	}
+	v0 := 0.5 * (-11 + 36*y - 9*(x*(-4+3*x)+6*x*y+3*y*y))
+	set(0, v0, v0)
+	set(1, 1+4.5*x*(-2+3*x), 0)
+	set(2, 0, 1+4.5*y*(-2+3*y))
+	set(3, 4.5*(2+9*x*x-5*y+3*y*y+2*x*(-5+6*y)), 4.5*x*(-5+6*x+6*y))
+	set(4, -4.5*(1-y+x*(-8+9*x+6*y)), 4.5*(1-3*x)*x)
+	set(5, 4.5*(-1+6*x)*y, 4.5*x*(-1+3*x))
+	set(6, 4.5*y*(-1+3*y), 4.5*x*(-1+6*y))
+	set(7, 4.5*(1-3*y)*y, -4.5*(1+x*(-1+6*y)+y*(-8+9*y)))
+	set(8, 4.5*y*(-5+6*x+6*y), 4.5*(2+3*x*x+y*(-10+9*y)+x*(-5+12*y)))
+	set(9, -27*y*(-1+2*x+y), -27*x*(-1+x+2*y))
 }
 
 // evalQuad2Shape is BiQuad2DFiniteElement::CalcShape.

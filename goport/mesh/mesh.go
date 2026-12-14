@@ -9,15 +9,16 @@
 // terms of the BSD-3 license. We welcome feedback and contributions, see file
 // CONTRIBUTING.md for details.
 
-// Package mesh reads MFEM mesh v1.0, inline meshes, and legacy ASCII VTK
-// unstructured grids, and uniformly refines triangles, quadrilaterals,
-// tetrahedra, and hexahedra.
+// Package mesh reads MFEM mesh v1.0, inline meshes, legacy ASCII VTK
+// unstructured grids, and MFEM NURBS mesh v1.0, and uniformly refines
+// triangles, quadrilaterals, tetrahedra, and hexahedra.
 //
 // Signatures fixed by docs/ARCHITECTURE.md stay in place. Wedge and pyramid
 // elements are read; UniformRefinement returns an error that names that
-// geometry instead of skipping them.
+// geometry instead of skipping them. NURBS refinement returns an error.
 //
-// The C++ sources ncmesh.cpp, nurbs.cpp, pmesh.cpp, and pumi.cpp are not
+// The C++ sources ncmesh.cpp, pmesh.cpp, and pumi.cpp are not ported.
+// NURBS knot insertion, refinement, and finite-element spaces are not
 // ported. Their names are the string constants in unimplemented.go. Nothing
 // in this package stubs those features as successful no-ops.
 package mesh
@@ -48,6 +49,11 @@ const (
 // Mesh is a conforming serial mesh.
 // Vertex coordinates are stored in [3]float64; components past the file's
 // coordinate dimension stay 0. spaceDim is that coordinate dimension.
+//
+// On an MFEM NURBS mesh, the element arrays are the patch topology.
+// Vertices are those patch vertices, and their coordinates are control
+// points 0 through NV-1. ControlPoint returns every control point, including
+// edge, face, and interior points that are not patch vertices.
 type Mesh struct {
 	Dim      int
 	Vertices [][3]float64
@@ -61,6 +67,9 @@ type Mesh struct {
 	BdrVerts [][]int
 
 	spaceDim int
+
+	nurbs         bool
+	controlPoints [][3]float64
 }
 
 func (m *Mesh) Dimension() int {
@@ -75,6 +84,34 @@ func (m *Mesh) NE() int { return len(m.ElemVerts) }
 func (m *Mesh) NV() int { return len(m.Vertices) }
 
 func (m *Mesh) NBE() int { return len(m.BdrVerts) }
+
+// PatchCount returns the number of NURBS patches.
+// A mesh that is not NURBS returns 0.
+func (m *Mesh) PatchCount() int {
+	if m == nil || !m.nurbs {
+		return 0
+	}
+	return len(m.ElemVerts)
+}
+
+// ControlPointCount returns the number of NURBS control points.
+// A mesh that is not NURBS returns 0.
+func (m *Mesh) ControlPointCount() int {
+	if m == nil || !m.nurbs {
+		return 0
+	}
+	return len(m.controlPoints)
+}
+
+// ControlPoint returns NURBS control point i in degree-of-freedom order.
+// Components past the node vector dimension are 0.
+// i is in [0, ControlPointCount).
+func (m *Mesh) ControlPoint(i int) [3]float64 {
+	if m == nil || !m.nurbs || i < 0 || i >= len(m.controlPoints) {
+		panic(fmt.Sprintf("mesh: control point %d out of range", i))
+	}
+	return m.controlPoints[i]
+}
 
 // BdrAttributes returns sorted unique boundary attributes, ascending.
 func (m *Mesh) BdrAttributes() []int {

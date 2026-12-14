@@ -64,7 +64,7 @@ func GaussLegendre(np int) (IntegrationRule, error) {
 // exactly on the reference element. The stored Order may be higher, matching
 // IntegrationRules::Get. Segment, square, and cube rules are tensor-product
 // Gauss-Legendre with at most 4 points per axis. Triangle rules cover degrees
-// 0 through 4. Tetrahedron rules cover degrees 0 through 2.
+// 0 through 6. Tetrahedron rules cover degrees 0 through 2.
 func IntegrationRuleFor(geom mesh.Geom, order int) (IntegrationRule, error) {
 	if order < 0 {
 		order = 0
@@ -176,7 +176,8 @@ func tensorGauss(geom mesh.Geom, np int) (IntegrationRule, error) {
 	return IntegrationRule{Geom: geom, Order: 2*np - 1, Points: pts}, nil
 }
 
-// triangleRule follows IntegrationRules::TriangleIntegrationRule for orders <= 4.
+// triangleRule follows IntegrationRules::TriangleIntegrationRule.
+// Orders 5 and 6 both use the 12-point rule from case 6.
 func triangleRule(order int) (IntegrationRule, error) {
 	switch {
 	case order <= 1:
@@ -206,6 +207,12 @@ func triangleRule(order int) (IntegrationRule, error) {
 		addTriPoints3(pts, 0, 4.45948490915964890213e-01, 1.11690794839005735906e-01)
 		addTriPoints3(pts, 3, 9.15762135097707430376e-02, 5.49758718276609353870e-02)
 		return IntegrationRule{Geom: mesh.Triangle, Order: 4, Points: pts}, nil
+	case order == 5 || order == 6:
+		pts := make([]IntegrationPoint, 12)
+		addTriPoints3(pts, 0, 6.30890144915022266225e-02, 2.54224531851034094010e-02)
+		addTriPoints3(pts, 3, 2.49286745170910428726e-01, 5.83931378631896841336e-02)
+		addTriPoints6(pts, 6, 6.36502499121398668258e-01, 3.10352451033784393353e-01, 4.14255378091867854096e-02)
+		return IntegrationRule{Geom: mesh.Triangle, Order: 6, Points: pts}, nil
 	default:
 		return IntegrationRule{}, fmt.Errorf("discretize: triangle quadrature of order %d is not supported", order)
 	}
@@ -217,6 +224,19 @@ func addTriPoints3(pts []IntegrationPoint, off int, a, weight float64) {
 	pts[off+0] = IntegrationPoint{X: a, Y: a, Weight: weight}
 	pts[off+1] = IntegrationPoint{X: a, Y: b, Weight: weight}
 	pts[off+2] = IntegrationPoint{X: b, Y: a, Weight: weight}
+}
+
+// addTriPoints6 matches IntegrationRule::AddTriPoints6(off, a, b, weight).
+// The six points are the permutations of barycentric coordinates (a, b, c)
+// with c = 1-a-b.
+func addTriPoints6(pts []IntegrationPoint, off int, a, b, weight float64) {
+	c := 1 - a - b
+	pts[off+0] = IntegrationPoint{X: a, Y: b, Weight: weight}
+	pts[off+1] = IntegrationPoint{X: b, Y: a, Weight: weight}
+	pts[off+2] = IntegrationPoint{X: a, Y: c, Weight: weight}
+	pts[off+3] = IntegrationPoint{X: c, Y: a, Weight: weight}
+	pts[off+4] = IntegrationPoint{X: b, Y: c, Weight: weight}
+	pts[off+5] = IntegrationPoint{X: c, Y: b, Weight: weight}
 }
 
 // tetrahedronRule follows IntegrationRules::TetrahedronIntegrationRule for orders <= 4.

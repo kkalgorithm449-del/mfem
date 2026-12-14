@@ -224,8 +224,26 @@ func TestNewH1SpaceErrors(t *testing.T) {
 	if _, err := NewH1Space(refTri(), 0); err == nil {
 		t.Fatal("order 0")
 	}
-	if _, err := NewH1Space(refTri(), 3); err == nil {
-		t.Fatal("order 3")
+	if _, err := NewH1Space(refTri(), 4); err == nil {
+		t.Fatal("order 4")
+	}
+	if _, err := NewH1Space(refTri(), 3); err != nil {
+		t.Fatal("triangle order 3", err)
+	}
+	if _, err := NewH1Space(refSeg(), 2); err != nil {
+		t.Fatal("segment order 2", err)
+	}
+	if _, err := NewH1Space(refSeg(), 3); err == nil {
+		t.Fatal("segment order 3")
+	}
+	if _, err := NewH1Space(refSquare(), 3); err == nil {
+		t.Fatal("square order 3")
+	}
+	if _, err := NewH1Space(refTet(), 3); err == nil {
+		t.Fatal("tet order 3")
+	}
+	if _, err := NewH1Space(refCube(), 3); err == nil {
+		t.Fatal("cube order 3")
 	}
 	if _, err := NewH1Space(refTet(), 2); err != nil {
 		t.Fatal("tet order 2", err)
@@ -315,6 +333,7 @@ func TestMassVolumes(t *testing.T) {
 		vol   float64
 	}{
 		{"segment", refSeg(), 1, 1},
+		{"segment2", refSeg(), 2, 1},
 		{"triangle", refTri(), 1, 0.5},
 		{"triangle2", refTri(), 2, 0.5},
 		{"square", refSquare(), 1, 1},
@@ -393,6 +412,7 @@ func TestDiffusionKernel(t *testing.T) {
 	}{
 		{"tri1", refTri(), 1},
 		{"tri2", refTri(), 2},
+		{"tri3", refTri(), 3},
 		{"quad1", refSquare(), 1},
 		{"quad2", refSquare(), 2},
 		{"tet", refTet(), 1},
@@ -400,6 +420,7 @@ func TestDiffusionKernel(t *testing.T) {
 		{"cube", refCube(), 1},
 		{"cube2", refCube(), 2},
 		{"segment", refSeg(), 1},
+		{"segment2", refSeg(), 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -668,6 +689,112 @@ func TestSquareOrder2Bubble(t *testing.T) {
 	}
 	if len(s.ElementDofs(0)) != 9 || len(s.Edges()) != 4 {
 		t.Fatalf("dofs %v edges %v", s.ElementDofs(0), s.Edges())
+	}
+}
+
+func TestOrder3TriangleDiffusion(t *testing.T) {
+	s, err := NewH1Space(refTri(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TrueVSize() != 10 || len(s.ElementDofs(0)) != 10 {
+		t.Fatalf("size %d dofs %v", s.TrueVSize(), s.ElementDofs(0))
+	}
+	// Edge (2,0) is stored as (0,2), so its two nodes are reversed in basis order.
+	want := []int{0, 1, 2, 3, 4, 5, 6, 8, 7, 9}
+	got := s.ElementDofs(0)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("dofs %v want %v", got, want)
+		}
+	}
+	fe := s.elementFE(0)
+	tr := mustMap(t, s, 0)
+	el, err := NewDiffusionIntegrator(ConstantCoefficient{Value: 1}).AssembleElementMatrix(fe, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < fe.NDof(); i++ {
+		sum := 0.0
+		for j := 0; j < fe.NDof(); j++ {
+			sum += el.At(i, j)
+		}
+		near(t, sum, 0, 1e-8, "order-3 diffusion")
+	}
+}
+
+func TestOrder3TriangleDomainLoad(t *testing.T) {
+	s, err := NewH1Space(refTri(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lf := NewLinearForm(s)
+	lf.AddDomainIntegrator(NewDomainLFIntegrator(ConstantCoefficient{Value: 1}))
+	if err := lf.Assemble(); err != nil {
+		t.Fatal(err)
+	}
+	sum := 0.0
+	for i := 0; i < s.TrueVSize(); i++ {
+		sum += lf.Vector().At(i)
+	}
+	near(t, sum, 0.5, 1e-12, "reference area")
+}
+
+func TestOrder2SegmentMass(t *testing.T) {
+	s, err := NewH1Space(refSeg(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TrueVSize() != 3 {
+		t.Fatalf("size %d", s.TrueVSize())
+	}
+	if got := s.ElementDofs(0); len(got) != 3 || got[0] != 0 || got[1] != 1 || got[2] != 2 {
+		t.Fatalf("dofs %v", s.ElementDofs(0))
+	}
+	bf := NewBilinearForm(s)
+	bf.AddMass(ConstantCoefficient{Value: 1})
+	if err := bf.Assemble(); err != nil {
+		t.Fatal(err)
+	}
+	total, _ := matrixSum(bf.Matrix())
+	near(t, total, 1, 1e-12, "segment length")
+}
+
+func TestOrder3SharedEdgeNodes(t *testing.T) {
+	m := &mesh.Mesh{
+		Dim: 2,
+		Vertices: [][3]float64{
+			{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0},
+		},
+		ElemGeom:  []mesh.Geom{mesh.Triangle, mesh.Triangle},
+		ElemVerts: [][]int{{0, 1, 2}, {1, 3, 2}},
+	}
+	s, err := NewH1Space(m, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.TrueVSize() != 16 {
+		t.Fatalf("size %d", s.TrueVSize())
+	}
+	d0 := s.ElementDofs(0)
+	d1 := s.ElementDofs(1)
+	// Shared edge (1,2): element 0 lists it low-to-high, element 1 high-to-low.
+	if d0[5] != 6 || d0[6] != 7 || d1[7] != 7 || d1[8] != 6 {
+		t.Fatalf("shared dofs %v and %v", d0, d1)
+	}
+	vals := make([]float64, s.TrueVSize())
+	set := make([]bool, s.TrueVSize())
+	for e := 0; e < 2; e++ {
+		fe := s.elementFE(e)
+		tr := mustMap(t, s, e)
+		for i, dof := range s.ElementDofs(e) {
+			p := tr.Transform(fe.Nodes()[i][0], fe.Nodes()[i][1], fe.Nodes()[i][2])
+			if set[dof] && math.Abs(vals[dof]-p[0]) > 1e-12 {
+				t.Fatalf("dof %d x %v and %v", dof, vals[dof], p[0])
+			}
+			vals[dof] = p[0]
+			set[dof] = true
+		}
 	}
 }
 
