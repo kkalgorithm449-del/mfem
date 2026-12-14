@@ -10,11 +10,12 @@
 // CONTRIBUTING.md for details.
 
 // Package mesh reads MFEM mesh v1.0, inline meshes, and legacy ASCII VTK
-// unstructured grids, and refines triangles and quadrilaterals.
+// unstructured grids, and uniformly refines triangles, quadrilaterals,
+// tetrahedra, and hexahedra.
 //
-// Signatures fixed by docs/ARCHITECTURE.md stay in place. Geometry helpers
-// match fem/geom.hpp, so wedges and pyramids can be read. ElementToElement
-// is the face-neighbor table.
+// Signatures fixed by docs/ARCHITECTURE.md stay in place. Wedge and pyramid
+// elements are read; UniformRefinement returns an error that names that
+// geometry instead of skipping them.
 //
 // The C++ sources ncmesh.cpp, nurbs.cpp, pmesh.cpp, and pumi.cpp are not
 // ported. Their names are the string constants in unimplemented.go. Nothing

@@ -376,18 +376,35 @@ func TestMixedStarRefinement(t *testing.T) {
 }
 
 func TestRefineRejectsOtherGeometries(t *testing.T) {
-	hex := readFile(t, "../../data/beam-hex.mesh")
-	if hex.Dimension() != 3 || hex.NE() != 8 || hex.NV() != 36 || hex.ElemGeom[0] != mesh.Cube {
-		t.Fatalf("beam-hex dim=%d NE=%d NV=%d geom=%d", hex.Dimension(), hex.NE(), hex.NV(), hex.ElemGeom[0])
+	wedge := readFile(t, "../../data/beam-wedge.mesh")
+	if wedge.Dimension() != 3 || wedge.NE() != 8 || wedge.ElemGeom[0] != mesh.Wedge {
+		t.Fatalf("beam-wedge dim=%d NE=%d geom=%s", wedge.Dimension(), wedge.NE(), wedge.ElemGeom[0])
 	}
-	if !reflect.DeepEqual(hex.ElemVerts[0], []int{0, 1, 10, 9, 18, 19, 28, 27}) {
-		t.Fatalf("cube vertices %v", hex.ElemVerts[0])
+	if err := wedge.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "wedge") {
+		t.Fatalf("wedge refinement error %v", err)
 	}
-	if err := hex.UniformRefinement(); err == nil {
-		t.Fatal("expected cube refinement to fail")
+	if wedge.NE() != 8 {
+		t.Fatalf("failed refinement mutated the mesh: NE=%d", wedge.NE())
 	}
-	if hex.NE() != 8 || hex.NV() != 36 {
-		t.Fatalf("failed refinement mutated the mesh: NE=%d NV=%d", hex.NE(), hex.NV())
+
+	pyr := readFile(t, "../../data/equilateral-pyramid.mesh")
+	if pyr.NE() != 1 || pyr.NV() != 5 || pyr.ElemGeom[0] != mesh.Pyramid {
+		t.Fatalf("pyramid NE=%d NV=%d geom=%s", pyr.NE(), pyr.NV(), pyr.ElemGeom[0])
+	}
+	if err := pyr.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "pyramid") {
+		t.Fatalf("pyramid refinement error %v", err)
+	}
+	if pyr.NE() != 1 || pyr.NV() != 5 {
+		t.Fatalf("failed refinement mutated the mesh: NE=%d NV=%d", pyr.NE(), pyr.NV())
+	}
+
+	mixed := readFile(t, "../../data/fichera-mixed.mesh")
+	ne, nv := mixed.NE(), mixed.NV()
+	if err := mixed.UniformRefinement(); err == nil || !strings.Contains(strings.ToLower(err.Error()), "wedge") {
+		t.Fatalf("mixed mesh refinement error %v", err)
+	}
+	if mixed.NE() != ne || mixed.NV() != nv {
+		t.Fatal("failed refinement mutated the mixed mesh")
 	}
 
 	badBdr := readString(t, `
