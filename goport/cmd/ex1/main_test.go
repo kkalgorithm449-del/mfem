@@ -74,9 +74,9 @@ func TestRefinementStaysWithinCap(t *testing.T) {
 
 func TestOrderRejected(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run([]string{"-m", centerQuadPath(t), "-o", "3", "-r", "0", "-vis"}, io.Discard, &stderr)
+	code := run([]string{"-m", centerQuadPath(t), "-o", "4", "-r", "0", "-vis"}, io.Discard, &stderr)
 	if code == 0 {
-		t.Fatal("order 3 exited 0")
+		t.Fatal("order 4 exited 0")
 	}
 	if !strings.Contains(stderr.String(), "order") {
 		t.Fatalf("stderr = %q", stderr.String())
