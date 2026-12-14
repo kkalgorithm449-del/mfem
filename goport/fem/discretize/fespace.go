@@ -22,7 +22,9 @@ import (
 // FiniteElementSpace is a scalar continuous H1 space on a conforming mesh.
 // Order 1 dofs are vertices. Order 2 dofs are vertices, then one midpoint dof
 // per unordered edge, face midpoints on cubes, then one volume dof per square
-// or cube. TrueVSize is that count.
+// or cube. Order 3 triangle dofs are vertices, two nodes on each edge ordered
+// from the lower vertex index toward the higher, then one bubble. TrueVSize
+// is that count.
 type FiniteElementSpace struct {
 	mesh     *mesh.Mesh
 	order    int
@@ -33,13 +35,14 @@ type FiniteElementSpace struct {
 }
 
 // NewH1Space builds an H1 space. Order 1 accepts segments, triangles, squares,
-// tetrahedra, and cubes. Order 2 accepts triangles, squares, tetrahedra, and
-// cubes. Every element geometry's dimension must equal the mesh dimension.
+// tetrahedra, and cubes. Order 2 accepts segments, triangles, squares,
+// tetrahedra, and cubes. Order 3 accepts triangles. Every element geometry's
+// dimension must equal the mesh dimension.
 func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 	if m == nil {
 		return nil, fmt.Errorf("discretize: mesh is nil")
 	}
-	if order != 1 && order != 2 {
+	if order < 1 {
 		return nil, fmt.Errorf("discretize: H1 order %d is not supported", order)
 	}
 	if len(m.ElemGeom) != len(m.ElemVerts) {
@@ -71,11 +74,11 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 	}
 
 	nv := m.NV()
-	edgeMult := 0
+	edgeNodes := 0
 	var edges [][2]int
 	var edgeOf *general.PairHash
 	if order >= 2 {
-		edgeMult = 1
+		edgeNodes = order - 1
 		edgeOf = general.NewPairHash(m.NE() * 4)
 		for e, verts := range m.ElemVerts {
 			for _, loc := range localEdges(m.ElemGeom[e]) {
@@ -119,7 +122,7 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 	nbVol := 0
 	for e, g := range m.ElemGeom {
 		fe := trial[g]
-		nedge := len(localEdges(g)) * edgeMult
+		nedge := len(localEdges(g)) * edgeNodes
 		nface := len(localFaces(g)) * faceMult
 		nvol := fe.ndof - numVerts(g) - nedge - nface
 		if nvol < 0 || nvol > 1 {
@@ -131,24 +134,27 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 		}
 	}
 
-	ndofs := nv + len(edges) + len(faceOf) + nbVol
+	ndofs := nv + len(edges)*edgeNodes + len(faceOf) + nbVol
 	elemDofs := make([][]int, m.NE())
 	for e, verts := range m.ElemVerts {
 		g := m.ElemGeom[e]
 		fe := trial[g]
 		dofs := make([]int, 0, fe.ndof)
 		dofs = append(dofs, verts...)
-		if edgeMult > 0 {
+		if edgeNodes > 0 {
 			for _, loc := range localEdges(g) {
-				id, ok := edgeOf.Get(verts[loc[0]], verts[loc[1]])
+				a, b := verts[loc[0]], verts[loc[1]]
+				id, ok := edgeOf.Get(a, b)
 				if !ok {
 					return nil, fmt.Errorf("discretize: element %d is missing an edge", e)
 				}
-				dofs = append(dofs, nv+id)
+				// Global edge nodes run from the lower vertex index toward the
+				// higher one. Reverse them when the local edge runs the other way.
+				dofs = appendEdgeNodes(dofs, nv+id*edgeNodes, edgeNodes, a <= b)
 			}
 		}
 		if faceMult > 0 {
-			base := nv + len(edges)
+			base := nv + len(edges)*edgeNodes
 			for _, loc := range localFaces(g) {
 				fv := [4]int{verts[loc[0]], verts[loc[1]], verts[loc[2]], verts[loc[3]]}
 				id, ok := faceOf[faceKey(fv)]
@@ -159,7 +165,7 @@ func NewH1Space(m *mesh.Mesh, order int) (*FiniteElementSpace, error) {
 			}
 		}
 		if volAt[e] >= 0 {
-			dofs = append(dofs, nv+len(edges)+len(faceOf)+volAt[e])
+			dofs = append(dofs, nv+len(edges)*edgeNodes+len(faceOf)+volAt[e])
 		}
 		if len(dofs) != fe.ndof {
 			return nil, fmt.Errorf("discretize: element %d has %d dofs, basis has %d", e, len(dofs), fe.ndof)
@@ -194,8 +200,9 @@ func (s *FiniteElementSpace) ElementDofs(elem int) []int {
 	return out
 }
 
-// Edges returns the unordered vertex pairs that own order-2 midpoint dofs,
-// smaller index first, in dof order. Order-1 spaces return nil.
+// Edges returns the unordered vertex pairs that own edge nodes, smaller index
+// first, in dof order. Each pair owns one midpoint at order 2 and two nodes
+// at order 3. Order-1 spaces return nil.
 func (s *FiniteElementSpace) Edges() [][2]int {
 	if len(s.edges) == 0 {
 		return nil
@@ -227,11 +234,28 @@ func spaceSupports(order int, g mesh.Geom) bool {
 		}
 	case 2:
 		switch g {
-		case mesh.Triangle, mesh.Square, mesh.Tetrahedron, mesh.Cube:
+		case mesh.Segment, mesh.Triangle, mesh.Square, mesh.Tetrahedron, mesh.Cube:
 			return true
 		}
+	case 3:
+		return g == mesh.Triangle
 	}
 	return false
+}
+
+// appendEdgeNodes adds n dofs that start at base. forward lists them from the
+// lower vertex index toward the higher one.
+func appendEdgeNodes(dofs []int, base, n int, forward bool) []int {
+	if forward {
+		for k := 0; k < n; k++ {
+			dofs = append(dofs, base+k)
+		}
+		return dofs
+	}
+	for k := n - 1; k >= 0; k-- {
+		dofs = append(dofs, base+k)
+	}
+	return dofs
 }
 
 func numVerts(g mesh.Geom) int {
@@ -252,6 +276,8 @@ func numVerts(g mesh.Geom) int {
 // localEdges matches Geometry::Constants<...>::Edges.
 func localEdges(g mesh.Geom) [][2]int {
 	switch g {
+	case mesh.Segment:
+		return [][2]int{{0, 1}}
 	case mesh.Triangle:
 		return [][2]int{{0, 1}, {1, 2}, {2, 0}}
 	case mesh.Square:
