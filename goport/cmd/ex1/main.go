@@ -151,7 +151,12 @@ func solve(args []string, stdout, stderr io.Writer) (*linalg.Vector, int) {
 // essentialTrueDofs returns sorted unique dofs constrained by essBdr.
 // A vertex on a marked boundary element is essential; its order-1 dof is the
 // vertex id. Order 2 also constrains the midpoint dof of each boundary edge.
-// Midpoint indices come from ElementDofs and Edges.
+// On an order-2 hexahedron, the center dof of every marked boundary
+// quadrilateral is essential. That dof is ElementDofs(elem)[8+12+localFace],
+// where localFace is the cube face with the same four vertex ids, ignoring
+// order. The volume dof stays free, and so do interior face centers.
+// Triangles have no face-center dof. Midpoint indices come from ElementDofs
+// and Edges.
 func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, error) {
 	m := fs.Mesh()
 	nbe := len(m.BdrVerts)
@@ -163,6 +168,7 @@ func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, 
 	}
 	verts := make(map[int]struct{})
 	bdrEdges := make(map[[2]int]struct{})
+	bdrQuads := make(map[[4]int]struct{})
 	for i := 0; i < nbe; i++ {
 		a := m.BdrAttr[i]
 		if a-1 < 0 || a-1 >= len(essBdr) || essBdr[a-1] == 0 {
@@ -173,6 +179,11 @@ func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, 
 		}
 		for _, e := range boundaryEdges(m.BdrGeom[i], m.BdrVerts[i]) {
 			bdrEdges[e] = struct{}{}
+		}
+		if m.BdrGeom[i] == mesh.Square {
+			if key, ok := canonicalQuad(m.BdrVerts[i]); ok {
+				bdrQuads[key] = struct{}{}
+			}
 		}
 	}
 
@@ -194,6 +205,11 @@ func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, 
 			}
 			seen[dof] = struct{}{}
 		}
+		if fs.Order() == 2 {
+			if err := addBoundaryFaceCenters(fs, bdrQuads, seen); err != nil {
+				return nil, err
+			}
+		}
 	}
 	ids := make([]int, 0, len(seen))
 	for id := range seen {
@@ -201,6 +217,77 @@ func essentialTrueDofs(fs *discretize.FiniteElementSpace, essBdr []int) ([]int, 
 	}
 	sort.Ints(ids)
 	return ids, nil
+}
+
+// cubeLocalFaces matches Geometry::Constants<Geometry::CUBE>::Faces, in the
+// element's vertex order. Order-2 face-center dofs follow this order.
+var cubeLocalFaces = [][4]int{
+	{3, 2, 1, 0},
+	{0, 1, 5, 4},
+	{1, 2, 6, 5},
+	{2, 3, 7, 6},
+	{3, 0, 4, 7},
+	{4, 5, 6, 7},
+}
+
+// canonicalQuad returns four vertex ids in ascending order.
+func canonicalQuad(verts []int) ([4]int, bool) {
+	if len(verts) != 4 {
+		return [4]int{}, false
+	}
+	q := [4]int{verts[0], verts[1], verts[2], verts[3]}
+	sort.Ints(q[:])
+	return q, true
+}
+
+// addBoundaryFaceCenters marks the face-center dof of each essential boundary
+// quadrilateral on an order-2 cube. Interior face centers stay free. Meshes
+// without cubes, including triangles, are unchanged.
+func addBoundaryFaceCenters(fs *discretize.FiniteElementSpace, bdrQuads map[[4]int]struct{}, seen map[int]struct{}) error {
+	if len(bdrQuads) == 0 {
+		return nil
+	}
+	m := fs.Mesh()
+	hasCube := false
+	for _, g := range m.ElemGeom {
+		if g == mesh.Cube {
+			hasCube = true
+			break
+		}
+	}
+	if !hasCube {
+		return nil
+	}
+	nd := fs.TrueVSize()
+	for elem := 0; elem < m.NE(); elem++ {
+		if elem >= len(m.ElemGeom) || m.ElemGeom[elem] != mesh.Cube {
+			continue
+		}
+		verts := m.ElemVerts[elem]
+		if len(verts) < 8 {
+			return fmt.Errorf("cube element %d has %d vertices", elem, len(verts))
+		}
+		dofs := fs.ElementDofs(elem)
+		for fi, loc := range cubeLocalFaces {
+			key, ok := canonicalQuad([]int{verts[loc[0]], verts[loc[1]], verts[loc[2]], verts[loc[3]]})
+			if !ok {
+				continue
+			}
+			if _, marked := bdrQuads[key]; !marked {
+				continue
+			}
+			slot := 8 + 12 + fi
+			if slot >= len(dofs) {
+				return fmt.Errorf("element %d face %d center is missing from %d dofs", elem, fi, len(dofs))
+			}
+			dof := dofs[slot]
+			if dof < 0 || dof >= nd {
+				return fmt.Errorf("boundary face dof %d is outside %d dofs", dof, nd)
+			}
+			seen[dof] = struct{}{}
+		}
+	}
+	return nil
 }
 
 // boundaryEdges returns the edges of one boundary element, smaller vertex first.
